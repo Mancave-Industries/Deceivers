@@ -3,8 +3,7 @@
    Sound effects and music are synthesized (WebAudio, no audio files) to
    match the dark ceremonial theme: bell tolls, low drones, coin chimes,
    dark/bright resolving chords for the two endings. Spoken narration is
-   the one exception: prerecorded Mancaveman clips (see narration.js and
-   "Recorded narration" below), played through the same WebAudio context.
+   recorded except for optional handovers spoken by a local device voice.
    main.js calls Sound.setEnabled(bool), Sound.play(name),
    Sound.setMusicEnabled(bool), Sound.startMusic(), Sound.stopMusic(),
    Sound.narrate(pools), Sound.narrateIntro(release),
@@ -419,7 +418,56 @@ const Sound = (() => {
     ['intro1', 'intro2', 'intro3'].forEach(prime);
   }
 
+  let speech = null;
+  let handoffPending = false;
+  let phrase = 0;
+  function dismissHandoff() {
+    handoffPending = false;
+    if (speech) speech.cancel();
+  }
+
+  // Speak a whole sentence in one local voice. Never send names to a service.
+  function speakHandoff(raw, done, fallback) {
+    const name = String(raw || '').slice(0, 18).replace(/[^\p{L}\p{M}\p{N} ’'-]/gu, ' ').trim();
+    if (!name || !handoffPending || document.hidden) return false;
+    try {
+      const synth = window.speechSynthesis;
+      const voices = synth.getVoices().filter(v => v.localService && /^en[-_]/i.test(v.lang));
+      const score = v => (/^en[-_]GB/i.test(v.lang) ? 4 : 0) + (/enhanced|premium|natural/i.test(v.name) ? 2 : 0) + Number(!!v.default);
+      const voice = voices.sort((a,b) => score(b)-score(a))[0];
+      if (!voice) return false;
+      const lines = ['Pass the phone to ' + name + '.', name + ', you’re up next.',
+        'Over to you, ' + name + '.', name + ', it’s your turn.'];
+      const line = new window.SpeechSynthesisUtterance(lines[phrase++ % lines.length]);
+      line.voice = voice;
+      line.lang = voice.lang;
+      line.rate = 0.96;
+      let timer, started = false;
+      function settle(callback, cancel) {
+        if (speech !== token) return;
+        speech = null;
+        clearTimeout(timer);
+        if (cancel) { try { synth.cancel(); } catch (_) {} }
+        callback();
+      }
+      const token = speech = { cancel: () => settle(done, true) };
+      line.onstart = () => {
+        if (speech !== token) return;
+        started = true;
+        clearTimeout(timer);
+        timer = setTimeout(token.cancel, 8000);
+        emit('named-handoff', {});
+      };
+      line.onend = () => settle(done, false);
+      line.onerror = () => settle(started ? done : fallback, false);
+      timer = setTimeout(() => settle(fallback, true), 1800);
+      try { synth.speak(line); } catch (_) { settle(fallback, true); }
+      return true;
+    } catch (_) { return false; }
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) dismissHandoff(); });
   function stopVoice() {
+    dismissHandoff();
     if (!currentVoice) return;
     const { src, gain } = currentVoice;
     currentVoice = null;
@@ -491,6 +539,7 @@ const Sound = (() => {
       if (onEnd) { try { onEnd(); } catch (e) { /* ignore */ } }
     };
     if (!enabled || !poolNames || !poolNames.length) { finish(); return; }
+    handoffPending = !!opts.publicName && poolNames.includes('handoff');
     const choices = poolNames.map(choose).filter(Boolean).map(choice => {
       // The established phase/public-reveal gates choose the pool. Substitute
       // only reviewed, recorded public lines for the selected host; the old
@@ -510,31 +559,38 @@ const Sound = (() => {
     const next = () => {
       if (generation !== narrationGeneration || !enabled || i >= choices.length) { finish(); return; }
       const choice = choices[i++];
-      choiceBuffer(choice).then((buffer) => {
-        if (generation !== narrationGeneration || !enabled) { finish(); return; }
-        const proceed = () => {
+      const named = choice.pool === 'handoff' && opts.publicName;
+      if (named && !handoffPending) { next(); return; }
+      const recorded = () => {
+        if (generation !== narrationGeneration || !enabled || (named && !handoffPending)) { finish(); return; }
+        choiceBuffer(choice).then((buffer) => {
           if (generation !== narrationGeneration || !enabled) { finish(); return; }
-          playBuffer(buffer, choice, generation, () => setTimeout(next, i < choices.length ? gapMs : 0));
-        };
-        const c = getCtx(false);
-        if (c.state === 'running') { proceed(); return; }
-        // A volume/route interruption can suspend Web Audio mid-game.
-        // Try resuming once. Never report a "clip-start" until it is running.
-        withTimeout(unlockAudio(), 2500).then(ok => {
-          if (generation !== narrationGeneration || !enabled) { finish(); return; }
-          if (ok) proceed();
-          else {
-            emit('clip-failed', { key: choice.key, error: 'Audio context still ' + c.state });
+          const proceed = () => {
+            if (generation !== narrationGeneration || !enabled) { finish(); return; }
+            if (named && !handoffPending) { next(); return; }
+            playBuffer(buffer, choice, generation, () => setTimeout(next, i < choices.length ? gapMs : 0));
+          };
+          const c = getCtx(false);
+          if (c.state === 'running') { proceed(); return; }
+          // A volume/route interruption can suspend Web Audio mid-game.
+          // Try resuming once. Never report a "clip-start" until it is running.
+          withTimeout(unlockAudio(), 2500).then(ok => {
+            if (generation !== narrationGeneration || !enabled) { finish(); return; }
+            if (ok) proceed();
+            else {
+              emit('clip-failed', { key: choice.key, error: 'Audio context still ' + c.state });
+              next();
+            }
+          }).catch(() => {
+            emit('clip-failed', { key: choice.key, error: 'Audio context resume timed out' });
             next();
-          }
-        }).catch(() => {
-          emit('clip-failed', { key: choice.key, error: 'Audio context resume timed out' });
+          });
+        }, (err) => {
+          emit('clip-failed', { key: choice.key, error: String((err && err.message) || err) });
           next();
         });
-      }, (err) => {
-        emit('clip-failed', { key: choice.key, error: String((err && err.message) || err) });
-        next();
-      });
+      };
+      if (!named || !speakHandoff(opts.publicName, next, recorded)) recorded();
     };
     setTimeout(next, Math.max(0, (opts.delay || 0) * 1000));
   }
@@ -823,7 +879,7 @@ const Sound = (() => {
 
   return {
     setNarratorHost, setEnabled, setNarrationLevel, unlockAudio, recoverAudio, getAudioStatus, play, setMusicEnabled, startMusic, stopMusic,
-    narrate, narrateIntro, announceVotingBegins, stopNarration, preloadNarration,
+    dismissHandoff, narrate, narrateIntro, announceVotingBegins, stopNarration, preloadNarration,
     // Test hooks only (tests/narration): observe audio events, seed picks.
     _onEvent: (fn) => {
       listeners.push(fn);

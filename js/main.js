@@ -488,7 +488,11 @@ function render() {
     return;
   }
   const narration = phaseNarration.concat(collectHandoffNarration());
-  if (narration.length) Sound.narrate(narration);
+  if (narration.length) {
+    // Only the public queue seat. Never pass a role, choice or target.
+    const handoff = narration.includes('handoff') && state.settings.sayNames !== false;
+    Sound.narrate(narration, null, { publicName: handoff ? currentQueuePlayer(state)?.name : null });
+  }
 
   switch (state.phase) {
     case PHASES.TITLE:
@@ -661,6 +665,12 @@ const actions = {
     setupDeceiverKnowledge = btn.dataset.mode === 'hidden' ? 'hidden' : 'known';
     UI.renderSetup(setupNames, seriesLength, setupIsComputer, setupDeceiverKnowledge, state.settings.narratorHost);
   },
+  'toggle-names': () => {
+    Sound.stopNarration();
+    state.settings.sayNames = state.settings.sayNames === false;
+    if (state.phase !== PHASES.TITLE && state.phase !== PHASES.SETUP) persist();
+    UI.showModal('Narrator & Sound', UI.settingsContent(state));
+  },
   'set-audio-level': (btn) => {
     const mode = btn.dataset.mode;
     state.settings.audio = mode === 'off' ? 'off' : 'full';
@@ -697,6 +707,7 @@ const actions = {
     }
   },
   'preview-narrator': (btn) => {
+    Sound.stopNarration();
     NarratorHosts.previewHost(btn.dataset.host, text => {
       const status = document.getElementById('narrator-preview-status');
       if (status) status.textContent = text;
@@ -1269,7 +1280,11 @@ document.addEventListener('click', (e) => {
   if (!btn) return;
   const action = actions[btn.dataset.action];
   if (action) {
-    Sound.unlockAudio(); // Resume iPhone AudioContext inside the user gesture.
+    // Muting must not start an audio context or an unlock buffer.
+    const muting = (btn.dataset.action === 'title-toggle-sound' && state.settings.audio !== 'off') ||
+      (btn.dataset.action === 'set-audio-level' && btn.dataset.mode === 'off');
+    if (!muting) Sound.unlockAudio();
+    if (btn.dataset.action.startsWith('tap-')) Sound.dismissHandoff();
     action(btn);
   }
 });

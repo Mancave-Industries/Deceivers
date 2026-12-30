@@ -1228,7 +1228,11 @@ UI.settingsContent = function settingsContent(state) {
         ? 'Audio is muted. Narrators and sound effects will not play.'
         : 'Narration is on, including public game instructions and every pass-the-phone prompt.'}</p>
     </div>
-    <section class="panel narrator-panel" aria-labelledby="narrator-heading">
+    <section class="panel">
+      <button type="button" class="btn btn-ghost btn-block" data-action="toggle-names" aria-pressed="${state.settings.sayNames !== false}">Speak player names · ${state.settings.sayNames === false ? 'Off' : 'On'}</button>
+      <p class="small-note">Your device reads handovers using a local English voice. If unavailable, your narrator gives the usual handover without names.</p>
+    </section>
+    <section class="panel narrator-panel"  aria-labelledby="narrator-heading">
       <h2 class="panel-title" id="narrator-heading">Choose Your Narrator</h2>
       <p class="small-note">One voice throughout the game. Tap Hear to preview; your choice is saved.</p>
       <button type="button" class="seat-mode-btn narrator-original ${hostId === 'original' ? 'active' : ''}" data-action="choose-narrator" data-host="original" aria-pressed="${hostId === 'original'}">Original Mancaveman</button>
