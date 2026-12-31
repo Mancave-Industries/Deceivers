@@ -235,6 +235,7 @@ UI.renderSetup = function renderSetup(names, seriesLength, isComputer, deceiverK
       <div class="panel-title">Your Narrator</div>
       <p class="small-note">Selected: ${narratorHost === 'original' ? 'Original Mancaveman' : (NarratorHosts.find(narratorHost)?.label || 'Original Mancaveman')}</p>
       <button type="button" class="btn btn-ghost btn-block" data-action="open-narrator-settings">Choose narrator &amp; test audio</button>
+      ${Premium.entry()}
     </div>
     <div class="spacer"></div>
     <button class="btn btn-primary btn-block" data-action="start-game" ${allValid ? '' : 'disabled'}>Seal The Roles &amp; Begin</button>`;
@@ -1228,10 +1229,6 @@ UI.settingsContent = function settingsContent(state) {
         ? 'Audio is muted. Narrators and sound effects will not play.'
         : 'Narration is on, including public game instructions and every pass-the-phone prompt.'}</p>
     </div>
-    <section class="panel">
-      <button type="button" class="btn btn-ghost btn-block" data-action="toggle-names" aria-pressed="${state.settings.sayNames !== false}">Speak player names · ${state.settings.sayNames === false ? 'Off' : 'On'}</button>
-      <p class="small-note">Your device reads handovers using a local English voice. If unavailable, your narrator gives the usual handover without names.</p>
-    </section>
     <section class="panel narrator-panel"  aria-labelledby="narrator-heading">
       <h2 class="panel-title" id="narrator-heading">Choose Your Narrator</h2>
       <p class="small-note">One voice throughout the game. Tap Hear to preview; your choice is saved.</p>

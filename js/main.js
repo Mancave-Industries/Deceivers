@@ -125,8 +125,8 @@ function autoAdvanceComputerTurns() {
    that screen-state), so repeat renders of the same still-current screen
    never repeat it.
 
-   Hand-offs are always the generic "next player" lines (05-08), in every
-   queue — no player name is ever spoken; names stay on screen. Nothing
+   Public handovers use the standard lines unless the selected narrator
+   has prepared clips for the current human seat. Nothing
    chosen here depends on anyone's secret role. */
 let lastAnnouncedTurn = null;
 let nightAnnounced = false;
@@ -490,8 +490,10 @@ function render() {
   const narration = phaseNarration.concat(collectHandoffNarration());
   if (narration.length) {
     // Only the public queue seat. Never pass a role, choice or target.
-    const handoff = narration.includes('handoff') && state.settings.sayNames !== false;
-    Sound.narrate(narration, null, { publicName: handoff ? currentQueuePlayer(state)?.name : null });
+    const handoff = narration.includes('handoff');
+    const name = handoff && currentQueuePlayer(state)?.name;
+    const prepared = name && Premium.has(state.settings.narratorHost,name);
+    Sound.narrate(narration, null, { publicName: prepared ? name : null });
   }
 
   switch (state.phase) {
@@ -574,6 +576,7 @@ function buildShareResultText(state) {
 /* ---------- Action handlers ---------- */
 
 const actions = {
+  ...Premium.actions,
   'replay-winner-reveal': () => {
     if (state.phase !== PHASES.RESULTS || livingPlayers(state).length !== 2) return;
     const resultState = state;
@@ -609,6 +612,7 @@ const actions = {
     if (saved) {
       gameEpoch++;
       state = saved;
+      Sound.setNarratorHost(state.settings.narratorHost || 'original');
       resetNarrationTracking();
       applyAudioSettings(state.settings.audio);
       Sound.preloadNarration();
@@ -664,12 +668,6 @@ const actions = {
     Sound.play('tap');
     setupDeceiverKnowledge = btn.dataset.mode === 'hidden' ? 'hidden' : 'known';
     UI.renderSetup(setupNames, seriesLength, setupIsComputer, setupDeceiverKnowledge, state.settings.narratorHost);
-  },
-  'toggle-names': () => {
-    Sound.stopNarration();
-    state.settings.sayNames = state.settings.sayNames === false;
-    if (state.phase !== PHASES.TITLE && state.phase !== PHASES.SETUP) persist();
-    UI.showModal('Narrator & Sound', UI.settingsContent(state));
   },
   'set-audio-level': (btn) => {
     const mode = btn.dataset.mode;
@@ -1329,3 +1327,4 @@ document.getElementById('soundBtn').addEventListener('click', () => {
 
 document.getElementById('soundBtn').classList.toggle('muted', state.settings.audio === 'off');
 render();
+Premium.returned();

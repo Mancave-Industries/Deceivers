@@ -3,7 +3,7 @@
    Sound effects and music are synthesized (WebAudio, no audio files) to
    match the dark ceremonial theme: bell tolls, low drones, coin chimes,
    dark/bright resolving chords for the two endings. Spoken narration is
-   recorded except for optional handovers spoken by a local device voice.
+   recorded except for optional handovers prepared with the selected narrator.
    main.js calls Sound.setEnabled(bool), Sound.play(name),
    Sound.setMusicEnabled(bool), Sound.startMusic(), Sound.stopMusic(),
    Sound.narrate(pools), Sound.narrateIntro(release),
@@ -197,9 +197,8 @@ const Sound = (() => {
   }
 
   /* ---------- Recorded narration (the Mancaveman voice) ----------
-     Every spoken line is a prerecorded clip (see narration.js) — no
-     text-to-speech anywhere, and player names are never spoken: names stay
-     on screen only. main.js asks for a *moment* (a named pool, e.g.
+     Public handovers can use prepared recordings of the current seat name.
+     All other cues use the recorded pools. main.js asks for a moment, e.g.
      'handoff' or 'gather'); this picks one line from that pool at random,
      then one recorded take of that line at random, never the same take of
      the same line twice in a row when another exists.
@@ -418,52 +417,10 @@ const Sound = (() => {
     ['intro1', 'intro2', 'intro3'].forEach(prime);
   }
 
-  let speech = null;
   let handoffPending = false;
-  let phrase = 0;
-  function dismissHandoff() {
-    handoffPending = false;
-    if (speech) speech.cancel();
-  }
-
-  // Speak a whole sentence in one local voice. Never send names to a service.
-  function speakHandoff(raw, done, fallback) {
-    const name = String(raw || '').slice(0, 18).replace(/[^\p{L}\p{M}\p{N} ’'-]/gu, ' ').trim();
-    if (!name || !handoffPending || document.hidden) return false;
-    try {
-      const synth = window.speechSynthesis;
-      const voices = synth.getVoices().filter(v => v.localService && /^en[-_]/i.test(v.lang));
-      const score = v => (/^en[-_]GB/i.test(v.lang) ? 4 : 0) + (/enhanced|premium|natural/i.test(v.name) ? 2 : 0) + Number(!!v.default);
-      const voice = voices.sort((a,b) => score(b)-score(a))[0];
-      if (!voice) return false;
-      const lines = ['Pass the phone to ' + name + '.', name + ', you’re up next.',
-        'Over to you, ' + name + '.', name + ', it’s your turn.'];
-      const line = new window.SpeechSynthesisUtterance(lines[phrase++ % lines.length]);
-      line.voice = voice;
-      line.lang = voice.lang;
-      line.rate = 0.96;
-      let timer, started = false;
-      function settle(callback, cancel) {
-        if (speech !== token) return;
-        speech = null;
-        clearTimeout(timer);
-        if (cancel) { try { synth.cancel(); } catch (_) {} }
-        callback();
-      }
-      const token = speech = { cancel: () => settle(done, true) };
-      line.onstart = () => {
-        if (speech !== token) return;
-        started = true;
-        clearTimeout(timer);
-        timer = setTimeout(token.cancel, 8000);
-        emit('named-handoff', {});
-      };
-      line.onend = () => settle(done, false);
-      line.onerror = () => settle(started ? done : fallback, false);
-      timer = setTimeout(() => settle(fallback, true), 1800);
-      try { synth.speak(line); } catch (_) { settle(fallback, true); }
-      return true;
-    } catch (_) { return false; }
+  function dismissHandoff() { handoffPending = false; }
+  function decodePersonal(bytes) {
+    return new Promise((resolve,reject)=>getCtx(false).decodeAudioData(bytes,resolve,reject));
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden) dismissHandoff(); });
   function stopVoice() {
@@ -590,7 +547,10 @@ const Sound = (() => {
           next();
         });
       };
-      if (!named || !speakHandoff(opts.publicName, next, recorded)) recorded();
+      const custom = named && Premium.pick(narratorHost,opts.publicName);
+      if (custom && getCtx(false).state === 'running') {
+        playBuffer(custom,{...choice,key:'personal-handoff'},generation,next);
+      } else recorded();
     };
     setTimeout(next, Math.max(0, (opts.delay || 0) * 1000));
   }
@@ -879,7 +839,7 @@ const Sound = (() => {
 
   return {
     setNarratorHost, setEnabled, setNarrationLevel, unlockAudio, recoverAudio, getAudioStatus, play, setMusicEnabled, startMusic, stopMusic,
-    dismissHandoff, narrate, narrateIntro, announceVotingBegins, stopNarration, preloadNarration,
+    decodePersonal, dismissHandoff, narrate, narrateIntro, announceVotingBegins, stopNarration, preloadNarration,
     // Test hooks only (tests/narration): observe audio events, seed picks.
     _onEvent: (fn) => {
       listeners.push(fn);

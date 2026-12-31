@@ -1,0 +1,143 @@
+// No payment or voice requests during gameplay. Only prepare on an explicit tap.
+const Premium = (() => {
+  const storage='deceivers-pass-v1';
+  let code='', ready=new Map(), busy=false, enabled=true;
+  try { code=localStorage.getItem(storage)||''; } catch {}
+  const button=(id,label,primary=false)=>'<button type="button" class="btn btn-block '+(primary?'btn-primary':'btn-ghost')+'" data-action="'+id+'" style="margin-top:10px">'+label+'</button>';
+  const entry=()=>button('premium', code?'Premium · Prepare player names':'Premium · Hear your names');
+  const status=msg=>{const el=document.getElementById('premium-status');if(el) el.textContent=msg;};
+  const foot='<p class="small-note" id="premium-status" role="status"></p>'+button('premium-close','Back to game');
+  async function call(action,data={}) {
+    const res=await fetch('/api/premium',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action,...data}),signal:AbortSignal.timeout(20000)});
+    if(!res.ok) throw Error(res.status===429?'Line allowance or service limit reached.':'Service unavailable or purchase unverified.');
+    return action==='line'?res.arrayBuffer():res.json();
+  }
+  function save(pass){
+    if(code!==pass.code) ready.clear();
+    code=pass.code;
+    try {localStorage.setItem(storage,code);}catch{}
+    refresh();
+  }
+  function refresh(){
+    const el=document.querySelector('[data-action="premium"]');
+    if(el) el.textContent=code?'Premium · Prepare player names':'Premium · Hear your names';
+  }
+  function offer(){
+    UI.showModal('Deceivers Premium','<div class="panel"><div class="panel-title">Free</div><p>Unlimited games and all six narrators. No interruptions.</p></div>'+
+      '<div class="panel" style="margin-top:12px"><div class="panel-title">Personalised handovers</div><p>“Alex, you’re up next.” Your chosen narrator reads each player’s name.</p>'+
+      '<strong>£4.99 once · 120 new lines</strong><p class="small-note">Two lines per name and narrator. Replay saved lines on this device for free. Clearing browser data removes recordings. The original Mancaveman voice is excluded.</p><div id="buy-slot"></div></div>'+
+      button('premium-recover','Restore purchase')+foot);
+    status('Checking availability…');
+    call('status').then(r=>{
+      const slot=document.getElementById('buy-slot');
+      if(!slot) return;
+      if(!r.available) throw Error();
+      slot.innerHTML=button('premium-buy',r.test?'Test checkout · No payment':'Unlock for £4.99',true);
+      status('');
+    }).catch(()=>{if(document.getElementById('buy-slot'))status('Purchases are currently unavailable. You can still play free.');});
+  }
+  async function open(){
+    if(busy) return;
+    if(!code) return offer();
+    UI.showModal('Personalised handovers','<p>Checking your purchase…</p>'+foot);
+    try {
+      const pass=await call('restore',{code});
+      if(document.getElementById('modalOverlay').classList.contains('hidden') || !document.getElementById('premium-status')) return;
+      const host=NarratorHosts.find(state.settings.narratorHost);
+      const setup=state.phase===PHASES.SETUP;
+      UI.showModal('Personalised handovers','<div class="panel-title">'+(120-pass.used)+' new lines left</div>'+
+        '<p>Save this private restore code. Anyone with it can use your allowance.</p><code style="overflow-wrap:anywhere;user-select:all">'+escapeHtml(code)+'</code>'+
+        (setup && host?'<p>Prepare two lines per human player with '+escapeHtml(host.label)+'. Only missing lines use your allowance. Use nicknames if preferred.</p>'+
+        '<p class="small-note">With everyone’s permission, send their names to ElevenLabs. Audio is saved in this browser. No roles or votes are sent.</p>'+
+        button('premium-prepare','Agree & prepare names',true):'<p>In New Game, enter names and choose one of the six narrators to prepare handovers.</p>')+
+        button('premium-toggle',enabled?'Use standard handovers':'Enable prepared lines')+button('premium-recover','Restore another purchase')+foot);
+    } catch {offer();status('Could not verify this purchase. Try restoring your code.');}
+  }
+  async function restore(receipt){
+    try{
+      const pass=receipt?await call('claim',{receipt}):await call('restore',{code:document.getElementById('pass-code').value.trim()});
+      save(pass);
+      if(receipt) history.replaceState(null,'',location.pathname+location.search);
+      await open();
+    }catch{status('Unable to verify. Check the code, or reload your payment return link to retry.');}
+  }
+  const key=(h,n)=>h+'|'+n.trim().normalize('NFC');
+  async function prepare(){
+    if(!code || busy || state.phase!==PHASES.SETUP) return;
+    const host=state.settings.narratorHost;
+    const names=[...new Set(setupNames.filter((_,i)=>!setupIsComputer[i]).map(n=>n.trim().normalize('NFC')))];
+    if(!NarratorHosts.find(host)||!names.length||names.some(n=>!/^\p{L}[\p{L}\p{M} ’'-]{0,17}$/u.test(n)))
+      return status('Choose a cast narrator and enter a short first name for each human player.');
+    busy=true;
+    status('Checking saved recordings…');
+    let count=0;
+    try {
+      const cache=await caches.open('deceivers-personal-v1');
+      const jobs=[];
+      for(const name of names) for(const variant of [0,1]){
+        const id=key(host,name);
+        const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode([code,id,variant].join('|')));
+        const url=location.origin+'/__voices/'+Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+        jobs.push({id,name,variant,url,existing:await cache.match(url)});
+      }
+      const missing=jobs.filter(j=>!j.existing).length;
+      if(missing && missing>120-(await call('restore',{code})).used) throw Error('Too few lines left for these names. You can continue with standard narration.');
+      for (const {id,name,variant,url,existing} of jobs) {
+        if(!document.getElementById('premium-status')||document.getElementById('modalOverlay').classList.contains('hidden')) break;
+        status('Preparing '+(count+1)+' of '+jobs.length+'…');
+        const bytes=existing?await existing.arrayBuffer():await call('line',{code,host,name,variant});
+        if(!existing) await cache.put(url,new Response(bytes.slice(0)));
+        const buffer=await Sound.decodePersonal(bytes);
+        if(!ready.has(id)) ready.set(id,[]);
+        ready.get(id)[variant]=buffer;
+        count++;
+      }
+      enabled=true;
+      status(count+' lines ready. Return to setup to play.');
+    }catch(e){status(e.message+' Standard narration remains available.');}
+    finally{busy=false;}
+  }
+  function pick(host,name){
+    const pair=ready.get(key(host,name));
+    if(!pair?.[0] || !pair?.[1]) return null;
+    pair.next=1-(pair.next??1);
+    return pair[pair.next];
+  }
+  const actions={
+    premium:open,
+    'premium-toggle':()=>{enabled=!enabled;UI.hideModal();},
+    'premium-close':()=>UI.hideModal(),
+    'premium-recover':()=>!busy && UI.showModal('Restore Premium','<label>Private restore code<input id="pass-code" class="name-input-premium" style="width:100%;padding:12px;font-size:16px" autocomplete="off"></label>'+button('premium-restore','Restore',true)+foot),
+    'premium-restore':()=>restore(),
+    'premium-prepare':prepare,
+    'premium-buy':async btn=>{
+      btn.disabled=true;
+      try{
+        sessionStorage.setItem('deceivers-setup',JSON.stringify({setupNames,setupIsComputer,seriesLength,setupDeceiverKnowledge,host:state.settings.narratorHost}));
+        const {url}=await call('checkout');
+        if(new URL(url).origin!=='https://checkout.stripe.com') throw Error();
+        location.assign(url);
+      }catch{btn.disabled=false;status('Checkout unavailable. No payment was taken.');}
+    }
+  };
+  function returned(){
+    if(!/^#(paid=cs_|cancelled)/.test(location.hash))return;
+    try{
+      const draft=JSON.parse(sessionStorage.getItem('deceivers-setup'));
+      if(draft){
+        ({setupNames,setupIsComputer,seriesLength,setupDeceiverKnowledge}=draft);
+        state.settings.narratorHost=draft.host;Sound.setNarratorHost(draft.host);
+        state.phase=PHASES.SETUP;render();sessionStorage.removeItem('deceivers-setup');
+      }
+    }catch{}
+    if(location.hash==='#cancelled'){history.replaceState(null,'',location.pathname+location.search);return;}
+    UI.showModal('Premium','<p>Verifying purchase…</p>'+foot);
+    restore(location.hash.slice(6));
+  }
+  function has(host,name){
+    const pair=ready.get(key(host,name));
+    return !!(enabled && pair?.[0] && pair?.[1]);
+  }
+  return {entry,actions,pick,has,returned};
+})();
