@@ -80,6 +80,7 @@ function startNewSeries(state, playerNames, seriesLength, isComputerFlags, decei
   state.seriesLength = Math.max(1, Math.min(20, seriesLength | 0));
   state.seriesGame = 1;
   state.seriesScores = {};
+  state.robinHoodUsed = null;
   state.rosterNames = playerNames.map((n) => n.trim());
   state.rosterIsComputer = playerNames.map((_, i) => !!(isComputerFlags && isComputerFlags[i]));
   // A whole-series choice, not per-game — setupNewGame (called once per
@@ -1011,4 +1012,24 @@ function resolveFinalCircleDecision(state) {
    instant a bot gets a turn, without pretending to model actual strategy. */
 function botChooseFinalCircleDecision() {
   return Math.random() < 0.7 ? 'banish' : 'end';
+}
+
+
+// Reverse only cumulative points. Equal scores follow the original seating order.
+function robinHoodPreview(s) {
+  if (s.phase !== PHASES.RESULTS || s.seriesGame >= s.seriesLength || s.robinHoodUsed ||
+      !s.rosterNames || new Set(s.rosterNames).size !== s.rosterNames.length) return [];
+  const board = s.rosterNames.map(name => ({name, before:s.seriesScores[name]}));
+  if (!board.length || board.some(row => !Number.isFinite(row.before))) return [];
+  board.sort((a,b)=>b.before-a.before);
+  if (board[0].before === board[board.length-1].before) return [];
+  return board.map((row,i)=>({...row, after:board[board.length-1-i].before}));
+}
+function playRobinHood(s, verified) {
+  if (verified !== true) return false;
+  const rows = robinHoodPreview(s);
+  if (!rows.length) return false;
+  s.seriesScores = Object.fromEntries(rows.map(row=>[row.name,row.after]));
+  s.robinHoodUsed = s.seriesGame;
+  return true;
 }

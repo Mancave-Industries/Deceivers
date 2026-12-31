@@ -23,6 +23,8 @@ const Premium = (() => {
     const el=document.querySelector('[data-action="premium"]');
     if(el) el.textContent=code?'Premium · Prepare player names':'Explore Premium';
   }
+  const hood='<div class="panel" style="margin-top:12px"><div class="panel-title">Robin Hood</div>'+
+    '<p>Reverse the series scores once between games. First trades points with last, second with second-last, and so on. No voice credits needed.</p></div>';
   const planned = '<div class="panel" style="margin-top:12px"><div class="panel-title">Plunder the Pot</div>'+
     '<p>Steal gold from the prize pot in secret. Getting caught doesn’t automatically banish you.</p>'+
     '<p class="small-note">Planned for Premium only. This card is not playable in this version.</p></div>';
@@ -30,7 +32,7 @@ const Premium = (() => {
     UI.showModal('Deceivers Premium','<div class="panel"><div class="panel-title">Free</div><p>Unlimited games and all six narrators. No interruptions.</p></div>'+
       '<div class="panel" style="margin-top:12px"><div class="panel-title">Personalised handovers</div><p>“Alex, you’re up next.” Your chosen narrator reads each player’s name.</p>'+
       '<strong>£4.99 once · 120 new lines</strong><p class="small-note">Two lines per name and narrator. Replay saved lines on this device for free. Clearing browser data removes recordings. The original Mancaveman voice is excluded.</p><div id="buy-slot"></div></div>'+
-      planned+button('premium-recover','Restore purchase')+foot);
+      hood+planned+button('premium-recover','Restore purchase')+foot);
     status('Checking availability…');
     call('status').then(r=>{
       const slot=document.getElementById('buy-slot');
@@ -54,7 +56,7 @@ const Premium = (() => {
         (setup && host?'<p>Prepare two lines per human player with '+escapeHtml(host.label)+'. Only missing lines use your allowance. Use nicknames if preferred.</p>'+
         '<p class="small-note">With everyone’s permission, send their names to ElevenLabs. Audio is saved in this browser. No roles or votes are sent.</p>'+
         button('premium-prepare','Agree & prepare names',true):'<p>In New Game, enter names and choose one of the six narrators to prepare handovers.</p>')+
-        button('premium-toggle',enabled?'Use standard handovers':'Enable prepared lines')+planned+button('premium-recover','Restore another purchase')+foot);
+        button('premium-toggle',enabled?'Use standard handovers':'Enable prepared lines')+hood+planned+button('premium-recover','Restore another purchase')+foot);
     } catch {offer();status('Could not verify this purchase. Try restoring your code.');}
   }
   async function restore(receipt){
@@ -107,7 +109,32 @@ const Premium = (() => {
     pair.next=1-(pair.next??1);
     return pair[pair.next];
   }
+  let pending=null;
   const actions={
+    'robin-hood':()=>{
+      pending=null;
+      const rows=robinHoodPreview(state);
+      if(!code || !rows.length) return;
+      pending={series:state,game:state.seriesGame};
+      UI.showModal('Robin Hood','<p>Swap cumulative scores once this series? Ties follow seating order. This game’s result stays the same.</p>'+
+        rows.map(row=>'<div class="role-reveal-row"><span style="flex:1">'+escapeHtml(row.name)+'</span><strong>'+row.before+' → '+row.after+'</strong></div>').join('')+
+        button('hood-confirm','Swap scores',true)+button('premium-close','Keep scores')+'<p class="small-note" id="premium-status" role="status"></p>');
+    },
+    'hood-confirm':async btn=>{
+      const check=pending;
+      if(!check || btn.disabled) return;
+      btn.disabled=true;
+      try {
+        const pass=await call('restore',{code});
+        if(!btn.isConnected || document.getElementById('modalOverlay').classList.contains('hidden') ||
+            check!==pending || check.series!==state || check.game!==state.seriesGame) return;
+        if(!pass.code || !playRobinHood(state,pass.code===code)) throw Error();
+        pending=null;
+        persist();
+        UI.hideModal();
+        UI.renderResults(state);
+      } catch {btn.disabled=false;status('Could not verify Premium. Scores unchanged.');}
+    },
     premium:open,
     'premium-toggle':()=>{enabled=!enabled;UI.hideModal();},
     'premium-close':()=>UI.hideModal(),
@@ -142,5 +169,10 @@ const Premium = (() => {
     const pair=ready.get(key(host,name));
     return !!(enabled && pair?.[0] && pair?.[1]);
   }
-  return {entry,actions,pick,has,returned};
+  function seriesButton(s){
+    if(!code) return '';
+    if(s.robinHoodUsed) return '<p class="small-note">Robin Hood played after game '+s.robinHoodUsed+'.</p>';
+    return robinHoodPreview(s).length ? button('robin-hood','Robin Hood · Preview swap') : '';
+  }
+  return {entry,actions,pick,has,returned,seriesButton};
 })();

@@ -18,3 +18,5 @@ The £4.99 one-time host purchase covers Premium gameplay independently of the p
 - Free: unlimited core games, Shield, standard narration. Do not alter existing deck probabilities.
 - Premium only, deferred: Plunder the Pot (also called Steal the Pot). Secretly take in-game gold. Detection cannot automatically banish the player. Keep the card out of all deals until the amount, detection rule and consequence are agreed. On release check verified host entitlement before adding the card, keep private turns indistinguishable, and test pot conservation and series scoring.
 - Additional special cards and enhanced presentation were proposed for Premium. Deceiver's Choice needs balance review before any change. No decision found to gate Dagger or Pariah.
+
+- Robin Hood is a new Premium series option. After a game and before the final game, the host can preview and confirm one reversal of all cumulative scores. Pair first with last and continue inward. Seat order breaks ties. The middle score, game outcome and pot are unchanged. Requires a verified purchase, independent of the voice quota.

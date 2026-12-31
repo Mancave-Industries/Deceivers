@@ -29,13 +29,14 @@ export async function onRequestPost({request,env}) {
     if(body.length>1024) return json({},400);
     const {action,receipt,code,host,name,variant} = JSON.parse(body);
     const voices = JSON.parse(env.VOICES || '{}');
-    const configured = !!(env.DB && (env.MODE==='test' || env.ELEVEN_KEY) && hosts.every(h=>/^[a-zA-Z0-9]{10,48}$/.test(voices[h]||'')) &&
+    const configured = !!(env.DB &&
       ((env.MODE==='test' && env.STRIPE_SECRET?.startsWith('sk_test_')) ||
        (env.MODE==='live' && env.STRIPE_SECRET?.startsWith('sk_live_') && env.ALLOW_LIVE==='yes')));
     if (!configured) return json({available:false},503);
     const db=env.DB;
     const budget = await db.prepare('SELECT remaining FROM voice_budget WHERE id=1').first();
-    const available = budget?.remaining>0;
+    const available = budget?.remaining>0 && (env.MODE==='test' || !!env.ELEVEN_KEY) &&
+      hosts.every(h=>/^[a-zA-Z0-9]{10,48}$/.test(voices[h]||''));
     if(action==='status') return json({available,test:env.MODE==='test'});
     if(action==='checkout'){
       if(!available) return json({},503);
@@ -45,7 +46,7 @@ export async function onRequestPost({request,env}) {
       const session=await stripe(env,'checkout/sessions',{
         mode:'payment','metadata[product]':'deceivers120',
         'line_items[0][price_data][currency]':'gbp','line_items[0][price_data][unit_amount]':'499',
-        'line_items[0][price_data][product_data][name]':'Deceivers Premium · 120 personalised lines',
+        'line_items[0][price_data][product_data][name]':'Deceivers Premium · Robin Hood and 120 personalised lines',
         'line_items[0][quantity]':'1',success_url:back.href+'#paid={CHECKOUT_SESSION_ID}',cancel_url:back.href+'#cancelled'
       });
       return json({url:session.url});

@@ -99,3 +99,22 @@ test('Shield still saves a refused recruit and Deceiver’s Choice still counter
   assert.equal(run('state.players[2].alive'), false);
   assert.equal(run('state.players[1].hand.length'), 0);
 });
+
+
+test('Robin Hood reverses all ranks once and keeps the middle and payout intact',()=>{
+  const {run}=loadEngine();
+  run("const s={phase:'results',seriesGame:1,seriesLength:3,rosterNames:['A','B','C','D','E'],seriesScores:{A:20,B:6,C:12.5,D:0,E:2},gamePayout:{pot:8}}");
+  assert.equal(run('playRobinHood(s,false)'),false);
+  assert.equal(run('playRobinHood(s,true)'),true);
+  assert.equal(run('s.rosterNames.map(n=>s.seriesScores[n]).join()'),'0,6,2,20,12.5');
+  assert.equal(run('s.gamePayout.pot'),8);
+  assert.equal(run('++s.seriesGame;playRobinHood(s,true)'),false);
+});
+test('Robin Hood uses seat order for ties and blocks equal, final and in-game scores',()=>{
+  const {run}=loadEngine();
+  run("const s={phase:'results',seriesGame:1,seriesLength:2,rosterNames:['A','B','C','D'],seriesScores:{A:0,B:0,C:0,D:0}}");
+  assert.equal(run('playRobinHood(s,true)'),false);
+  assert.equal(run("s.seriesScores={A:10,B:10,C:7,D:2};s.seriesGame=2;playRobinHood(s,true)"),false);
+  assert.equal(run("s.seriesGame=1;s.phase='draw';playRobinHood(s,true)"),false);
+  assert.equal(run("s.phase='results';playRobinHood(s,true);s.rosterNames.map(n=>s.seriesScores[n]).join()"),'2,7,10,10');
+});

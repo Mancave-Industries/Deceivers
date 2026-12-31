@@ -32,18 +32,15 @@ jobs:
         timeout-minutes: 20
         run: npx playwright install --with-deps chromium
 
-      - name: Install ffmpeg (for WAV-decoded audio fixtures)
-        # A static-binary action, not apt: apt-get update stalled for
-        # 18-29+ minutes on this runner pool on two separate attempts
-        # (both a plain apt-get install and a `which ffmpeg ||` guarded
-        # one still fell through to it and hung) -- this downloads a
-        # prebuilt binary directly, no package-index fetch involved.
-        # Bounded to its own short timeout so a third bad surprise here
-        # fails fast and visibly instead of silently eating the rest of
-        # the job's 45-minute budget again.
-        uses: FedericoCarboni/setup-ffmpeg@v3
-        id: setup-ffmpeg
-        timeout-minutes: 5
+      - name: Verify or install FFmpeg and ffprobe
+        timeout-minutes: 4
+        run: |
+          # Playwright's --with-deps step already refreshed apt indexes.
+          if ! (ffmpeg -version && ffprobe -version); then
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=20 -o Acquire::http::Timeout=20 install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version
+          ffprobe -version
 
       - name: Run narration test suite
         # The real run (39870552957) reached the patient-mode P1 check
@@ -74,8 +71,15 @@ jobs:
       - run: npm install
       - run: npx playwright install --with-deps chromium
         timeout-minutes: 8
-      - uses: FedericoCarboni/setup-ffmpeg@v3
-        timeout-minutes: 3
+      - name: Verify or install FFmpeg and ffprobe
+        timeout-minutes: 4
+        run: |
+          # Playwright's --with-deps step already refreshed apt indexes.
+          if ! (ffmpeg -version && ffprobe -version); then
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=20 -o Acquire::http::Timeout=20 install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version
+          ffprobe -version
       - run: npm run test:rules
       - run: npm run test:ui
         timeout-minutes: 5
