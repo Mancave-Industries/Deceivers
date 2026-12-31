@@ -84,3 +84,15 @@ test('audio engine plays one prepared handover, skips it on mute and ignores rol
   await run();sound.setEnabled(false);await run();
   assert.deepEqual(lookups,[['cate','Ada']]);assert.equal(played.length,1);assert.ok(played[0].personal);
 });
+
+test('Plunder is reserved for Premium and absent from the playable deck',async()=>{
+  let modal='';
+  const p=vm.runInNewContext(fs.readFileSync('js/premium.js','utf8')+';Premium',{
+    UI:{showModal:(_,body)=>{modal=body;}},document:{getElementById:()=>null},
+    AbortSignal,fetch:async()=>Response.json({available:false})
+  });
+  await p.actions.premium();
+  assert.match(modal,/Plunder the Pot/);
+  assert.match(modal,/Premium only.*not playable/);
+  assert.doesNotMatch(fs.readFileSync('js/data.js','utf8'),/id: ['"](?:plunder|steal)/i);
+});

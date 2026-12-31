@@ -11,3 +11,10 @@ Test a cancelled checkout and a successful test purchase, then restore with the 
 The draft offer is GBP 4.99 once for 120 generated lines. Confirm terms, pricing, limits, refunds, receipt recovery and player privacy notice. Use separate live DB and secrets. Verify all six voice IDs, commercial permissions, original model and pronunciation against recordings. VOICE_MODEL defaults to eleven_multilingual_v2. Configure provider spend controls and request limits. The database budget caps generation attempts, not currency. Test with authorised samples first. Production requires MODE=live, ALLOW_LIVE=yes, live STRIPE_SECRET, ELEVEN_KEY and funded line budget. No live configuration is included.
 
 The private restore code is a bearer credential. The server checks Stripe before generation. Cached files remain playable after refunds. Recovery restores remaining allowance only. Clearing storage, switching devices or losing a response after generation can require new credits. The total budget does not replenish automatically. No subscription, automatic top-up or email collection by the game. Stripe handles billing information. No provider calls for gameplay, hidden choices, roles or votes.
+
+## Gameplay entitlements
+The £4.99 one-time host purchase covers Premium gameplay independently of the personalised speech allowance. Exhausting voice lines must never withdraw gameplay access. Only the host needs a pass.
+
+- Free: unlimited core games, Shield, standard narration. Do not alter existing deck probabilities.
+- Premium only, deferred: Plunder the Pot (also called Steal the Pot). Secretly take in-game gold. Detection cannot automatically banish the player. Keep the card out of all deals until the amount, detection rule and consequence are agreed. On release check verified host entitlement before adding the card, keep private turns indistinguishable, and test pot conservation and series scoring.
+- Additional special cards and enhanced presentation were proposed for Premium. Deceiver's Choice needs balance review before any change. No decision found to gate Dagger or Pariah.

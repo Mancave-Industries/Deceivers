@@ -4,7 +4,7 @@ const Premium = (() => {
   let code='', ready=new Map(), busy=false, enabled=true;
   try { code=localStorage.getItem(storage)||''; } catch {}
   const button=(id,label,primary=false)=>'<button type="button" class="btn btn-block '+(primary?'btn-primary':'btn-ghost')+'" data-action="'+id+'" style="margin-top:10px">'+label+'</button>';
-  const entry=()=>button('premium', code?'Premium · Prepare player names':'Premium · Hear your names');
+  const entry=()=>button('premium', code?'Premium · Prepare player names':'Explore Premium');
   const status=msg=>{const el=document.getElementById('premium-status');if(el) el.textContent=msg;};
   const foot='<p class="small-note" id="premium-status" role="status"></p>'+button('premium-close','Back to game');
   async function call(action,data={}) {
@@ -21,13 +21,16 @@ const Premium = (() => {
   }
   function refresh(){
     const el=document.querySelector('[data-action="premium"]');
-    if(el) el.textContent=code?'Premium · Prepare player names':'Premium · Hear your names';
+    if(el) el.textContent=code?'Premium · Prepare player names':'Explore Premium';
   }
+  const planned = '<div class="panel" style="margin-top:12px"><div class="panel-title">Plunder the Pot</div>'+
+    '<p>Steal gold from the prize pot in secret. Getting caught doesn’t automatically banish you.</p>'+
+    '<p class="small-note">Planned for Premium only. This card is not playable in this version.</p></div>';
   function offer(){
     UI.showModal('Deceivers Premium','<div class="panel"><div class="panel-title">Free</div><p>Unlimited games and all six narrators. No interruptions.</p></div>'+
       '<div class="panel" style="margin-top:12px"><div class="panel-title">Personalised handovers</div><p>“Alex, you’re up next.” Your chosen narrator reads each player’s name.</p>'+
       '<strong>£4.99 once · 120 new lines</strong><p class="small-note">Two lines per name and narrator. Replay saved lines on this device for free. Clearing browser data removes recordings. The original Mancaveman voice is excluded.</p><div id="buy-slot"></div></div>'+
-      button('premium-recover','Restore purchase')+foot);
+      planned+button('premium-recover','Restore purchase')+foot);
     status('Checking availability…');
     call('status').then(r=>{
       const slot=document.getElementById('buy-slot');
@@ -51,7 +54,7 @@ const Premium = (() => {
         (setup && host?'<p>Prepare two lines per human player with '+escapeHtml(host.label)+'. Only missing lines use your allowance. Use nicknames if preferred.</p>'+
         '<p class="small-note">With everyone’s permission, send their names to ElevenLabs. Audio is saved in this browser. No roles or votes are sent.</p>'+
         button('premium-prepare','Agree & prepare names',true):'<p>In New Game, enter names and choose one of the six narrators to prepare handovers.</p>')+
-        button('premium-toggle',enabled?'Use standard handovers':'Enable prepared lines')+button('premium-recover','Restore another purchase')+foot);
+        button('premium-toggle',enabled?'Use standard handovers':'Enable prepared lines')+planned+button('premium-recover','Restore another purchase')+foot);
     } catch {offer();status('Could not verify this purchase. Try restoring your code.');}
   }
   async function restore(receipt){
