@@ -13,7 +13,7 @@ function loadEngine(seed = 42) {
   };
   const context = vm.createContext({ Math: math, Date, console });
   const root = path.resolve(__dirname, '../..');
-  const source = ['data.js', 'state.js', 'engine.js'].map((f) => fs.readFileSync(path.join(root, 'js', f), 'utf8')).join('\n');
+  const source = ['data.js', 'state.js', 'challenges.js', 'engine.js'].map((f) => fs.readFileSync(path.join(root, 'js', f), 'utf8')).join('\n');
   vm.runInContext(source, context);
   const run = (code) => vm.runInContext(code, context);
   return { context, run };

@@ -62,15 +62,16 @@ jobs:
 
   latest-fixes:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: npm install
+      - run: npm run test:rules
       - run: npx playwright install --with-deps chromium
-        timeout-minutes: 8
+        timeout-minutes: 20
       - name: Verify or install FFmpeg and ffprobe
         timeout-minutes: 4
         run: |
@@ -80,8 +81,9 @@ jobs:
           fi
           ffmpeg -version
           ffprobe -version
-      - run: npm run test:rules
       - run: npm run test:ui
+        timeout-minutes: 5
+      - run: npm run test:extras-ui
         timeout-minutes: 5
       - name: Verify mobile game starts selected host narration
         timeout-minutes: 2

@@ -43,6 +43,7 @@ test('one allowance per purchase, invalid inputs rejected, both budgets enforced
   assert.equal((await post('line',data)).status,429);
   sql.exec('UPDATE voice_budget SET remaining=2;UPDATE passes SET used=120');
   assert.equal((await post('line',data)).status,429);
+  assert.deepEqual(await (await post('restore',{code})).json(),{code,used:120});
 });
 test('failed audio restores purchased line',async()=>{
   const {post,env}=setup();delete env.TEST_AUDIO;
@@ -85,7 +86,7 @@ test('audio engine plays one prepared handover, skips it on mute and ignores rol
   assert.deepEqual(lookups,[['cate','Ada']]);assert.equal(played.length,1);assert.ok(played[0].personal);
 });
 
-test('Plunder is reserved for Premium and absent from the playable deck',async()=>{
+test('Plunder is advertised as Premium and enabled only after verification',async()=>{
   let modal='';
   const p=vm.runInNewContext(fs.readFileSync('js/premium.js','utf8')+';Premium',{
     UI:{showModal:(_,body)=>{modal=body;}},document:{getElementById:()=>null},
@@ -93,6 +94,6 @@ test('Plunder is reserved for Premium and absent from the playable deck',async()
   });
   await p.actions.premium();
   assert.match(modal,/Plunder the Pot/);
-  assert.match(modal,/Premium only.*not playable/);
-  assert.doesNotMatch(fs.readFileSync('js/data.js','utf8'),/id: ['"](?:plunder|steal)/i);
+  assert.match(modal,/Premium only.*verifying your purchase/);
+  assert.ok(!p.gameplayVerified({}));
 });

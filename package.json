@@ -5,7 +5,8 @@
   "description": "The Deceivers — a pass-the-phone social deduction game.",
   "scripts": {
     "test:narration": "node tests/narration/harness.cjs",
-    "test:rules": "node --test tests/latest-fixes/engine.cjs",
+    "test:rules": "node --test tests/latest-fixes/engine.cjs tests/latest-fixes/extras.cjs tests/narration/names.cjs",
+    "test:extras-ui": "node tests/latest-fixes/extras-ui.cjs",
     "test:ui": "node tests/latest-fixes/ui.cjs",
     "audit:banishment": "node tests/latest-fixes/banishment-audit.cjs"
   },
@@ -13,3 +14,4 @@
     "playwright": "1.56.1"
   }
 }
+

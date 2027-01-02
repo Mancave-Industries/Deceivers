@@ -1,7 +1,7 @@
 // No payment or voice requests during gameplay. Only prepare on an explicit tap.
 const Premium = (() => {
   const storage='deceivers-pass-v1';
-  let code='', ready=new Map(), busy=false, enabled=true;
+  let code='', ready=new Map(), busy=false, enabled=true, verifiedSetup=null;
   try { code=localStorage.getItem(storage)||''; } catch {}
   const button=(id,label,primary=false)=>'<button type="button" class="btn btn-block '+(primary?'btn-primary':'btn-ghost')+'" data-action="'+id+'" style="margin-top:10px">'+label+'</button>';
   const entry=()=>button('premium', code?'Premium · Prepare player names':'Explore Premium');
@@ -14,7 +14,7 @@ const Premium = (() => {
     return action==='line'?res.arrayBuffer():res.json();
   }
   function save(pass){
-    if(code!==pass.code) ready.clear();
+    if(code!==pass.code) { ready.clear(); verifiedSetup=null; }
     code=pass.code;
     try {localStorage.setItem(storage,code);}catch{}
     refresh();
@@ -26,8 +26,8 @@ const Premium = (() => {
   const hood='<div class="panel" style="margin-top:12px"><div class="panel-title">Robin Hood</div>'+
     '<p>Reverse the series scores once between games. First trades points with last, second with second-last, and so on. No voice credits needed.</p></div>';
   const planned = '<div class="panel" style="margin-top:12px"><div class="panel-title">Plunder the Pot</div>'+
-    '<p>Steal gold from the prize pot in secret. Getting caught doesn’t automatically banish you.</p>'+
-    '<p class="small-note">Planned for Premium only. This card is not playable in this version.</p></div>';
+    '<p>Attempt to steal 20% of the prize pot. One chance in four of detection. No automatic banishment.</p>'+
+    '<p class="small-note">Premium only. Includes expanded timed team challenges. Enable Premium gameplay in setup after verifying your purchase.</p></div>';
   function offer(){
     UI.showModal('Deceivers Premium','<div class="panel"><div class="panel-title">Free</div><p>Unlimited games and all six narrators. No interruptions.</p></div>'+
       '<div class="panel" style="margin-top:12px"><div class="panel-title">Personalised handovers</div><p>“Alex, you’re up next.” Your chosen narrator reads each player’s name.</p>'+
@@ -110,7 +110,29 @@ const Premium = (() => {
     return pair[pair.next];
   }
   let pending=null;
+  function gameplayVerified(s) { return !!code && verifiedSetup?.state===s && verifiedSetup.code===code; }
+  function gameplayEntry(s) {
+    if (!code) return '';
+    return gameplayVerified(s) ? '<p class="small-note" role="status">Premium gameplay enabled for this series.</p>' :
+      button('premium-enable-gameplay','Enable Premium gameplay');
+  }
   const actions={
+    'premium-enable-gameplay':async btn=>{
+      if(!code || state.phase!==PHASES.SETUP || btn.disabled)return;
+      const selectedState=state, selectedCode=code;
+      btn.disabled=true;
+      btn.textContent='Verifying purchase…';
+      try {
+        const pass=await call('restore',{code:selectedCode});
+        if(state!==selectedState || code!==selectedCode || state.phase!==PHASES.SETUP)return;
+        if(pass.code!==selectedCode)throw Error();
+        verifiedSetup={state:selectedState,code:selectedCode};
+        render();
+      } catch {
+        if(btn.isConnected){btn.disabled=false;btn.textContent='Verification unavailable · Retry';}
+      }
+    },
+
     'robin-hood':()=>{
       pending=null;
       const rows=robinHoodPreview(state);
@@ -144,7 +166,7 @@ const Premium = (() => {
     'premium-buy':async btn=>{
       btn.disabled=true;
       try{
-        sessionStorage.setItem('deceivers-setup',JSON.stringify({setupNames,setupIsComputer,seriesLength,setupDeceiverKnowledge,host:state.settings.narratorHost}));
+        sessionStorage.setItem('deceivers-setup',JSON.stringify({setupNames,setupIsComputer,seriesLength,setupDeceiverKnowledge,challenges:state.settings.teamChallenges===true,host:state.settings.narratorHost}));
         const {url}=await call('checkout');
         if(new URL(url).origin!=='https://checkout.stripe.com') throw Error();
         location.assign(url);
@@ -157,7 +179,7 @@ const Premium = (() => {
       const draft=JSON.parse(sessionStorage.getItem('deceivers-setup'));
       if(draft){
         ({setupNames,setupIsComputer,seriesLength,setupDeceiverKnowledge}=draft);
-        state.settings.narratorHost=draft.host;Sound.setNarratorHost(draft.host);
+        state.settings.narratorHost=draft.host;state.settings.teamChallenges=draft.challenges===true;Sound.setNarratorHost(draft.host);
         state.phase=PHASES.SETUP;render();sessionStorage.removeItem('deceivers-setup');
       }
     }catch{}
@@ -174,5 +196,5 @@ const Premium = (() => {
     if(s.robinHoodUsed) return '<p class="small-note">Robin Hood played after game '+s.robinHoodUsed+'.</p>';
     return robinHoodPreview(s).length ? button('robin-hood','Robin Hood · Preview swap') : '';
   }
-  return {entry,actions,pick,has,returned,seriesButton};
+  return {entry,actions,pick,has,returned,seriesButton,gameplayVerified,gameplayEntry};
 })();

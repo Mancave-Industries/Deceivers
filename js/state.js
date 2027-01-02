@@ -36,6 +36,12 @@ function createInitialState() {
     fateDeck: [],
     fateDiscard: [],
     prizePot: 0,
+    premiumGameplay: false,
+    teamChallenges: false,
+    challengeSeen: [],
+    teamChallenge: null,
+    plunderRequest: null,
+    plunderResolved: null,
     currentFateCard: null,
     nightResult: null,
     voteResult: null,
@@ -82,7 +88,7 @@ function createInitialState() {
     // once at Setup via startNewSeries, not reset per game.
     // audio: 'off' | 'partial' (essential announcements only) | 'full'
     // (every narration line). Defaults to 'full'.
-    settings: { audio: 'full', music: false, deceiverKnowledge: 'known', narratorHost: 'original' },
+    settings: { audio: 'full', music: false, deceiverKnowledge: 'known', narratorHost: 'original', teamChallenges: false },
   };
 }
 

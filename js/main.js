@@ -84,6 +84,44 @@ let setupNames = Array(CONFIG.minPlayers).fill('');
 let setupIsComputer = Array(CONFIG.minPlayers).fill(false);
 let seriesLength = 1;
 let setupDeceiverKnowledge = 'known';
+let challengeTimer = null;
+let challengeAnnounced = null;
+
+function validSetupNames(names) {
+  const keys=names.map(n=>n.trim().toLocaleLowerCase());
+  return keys.every(Boolean) && new Set(keys).size===keys.length;
+}
+
+function renderTeamChallenge() {
+  const c=state.teamChallenge, q=currentTeamPuzzle(state);
+  if (!c || !q || c.result!==null) return false;
+  const now=Date.now();
+  if (now>=c.deadline) {
+    resolveTeamChallenge(state,null,now);
+    persist();
+    return false;
+  }
+  UI.renderTeamChallenge(state,now);
+  if(challengeAnnounced!==c) {
+    challengeAnnounced=c;
+    Sound.narrate(['gather']);
+  }
+  // Update just the clock unless the memory reveal window has ended.
+  const snapshot=state, memorising=!!q.memory && now<c.started+TEAM_MEMORY_MS;
+  challengeTimer=setInterval(()=>{
+    if(state!==snapshot || state.phase!==PHASES.MAIN || state.teamChallenge!==c || c.result!==null) {
+      clearInterval(challengeTimer);challengeTimer=null;return;
+    }
+    const tick=Date.now();
+    if(tick>=c.deadline) {
+      resolveTeamChallenge(state,null,tick);persist();Sound.stopNarration();Sound.play('tie');render();return;
+    }
+    if(memorising && tick>=c.started+TEAM_MEMORY_MS) {render();return;}
+    const label=document.getElementById('team-time');
+    if(label) label.textContent=Math.max(0,Math.ceil((c.deadline-tick)/1000));
+  },200);
+  return true;
+}
 
 /* Computer seats never wait for a tap: this pauses briefly, then resolves
    their turn with the same bot logic no matter which seat holds the secret
@@ -339,6 +377,7 @@ function resolveComputerTurn() {
     case PHASES.DRAW: {
       const player = currentQueuePlayer(state);
       drawFortuneCard(state, player.id);
+      if (canQueuePlunder(state,player.id) && Math.random()<0.5) queuePlunder(state,player.id);
       const done = finishDrawForCurrent(state);
       if (done) {
         routeAfterDraw(state);
@@ -445,6 +484,7 @@ function showScreen(phaseName) {
 }
 
 function render() {
+  if(challengeTimer!==null){clearInterval(challengeTimer);challengeTimer=null;}
   if (state.phase !== PHASES.SETUP) NarratorHosts.stopPreview();
   if (state.phase !== lastRenderedPhase) {
     Sound.stopNarration();
@@ -507,6 +547,8 @@ function render() {
       UI.renderReveal(state, uiStage.revealTapped);
       break;
     case PHASES.MAIN:
+      if(prepareTeamChallenge(state))persist();
+      if(renderTeamChallenge())break;
       if (!state.currentFateCard) startRound(state);
       UI.renderMain(state);
       break;
@@ -547,6 +589,7 @@ function render() {
     default:
       break;
   }
+  UI.renderPlunderNotice(state);
 }
 
 function persist() {
@@ -577,6 +620,20 @@ function buildShareResultText(state) {
 
 const actions = {
   ...Premium.actions,
+  'toggle-team-challenges':()=>{
+    if(state.phase!==PHASES.SETUP)return;
+    state.settings.teamChallenges=state.settings.teamChallenges!==true;
+    render();
+  },
+  'team-answer':btn=>{
+    if(resolveTeamChallenge(state,state.teamChallenge?.choices[Number(btn.dataset.index)])){
+      Sound.stopNarration();Sound.play(state.teamChallenge.reward ? 'gold' : 'tie');persist();render();
+    }
+  },
+  'queue-plunder':()=>{
+    const p=currentQueuePlayer(state);
+    if(p && queuePlunder(state,p.id)){persist();render();}
+  },
   'replay-winner-reveal': () => {
     if (state.phase !== PHASES.RESULTS || livingPlayers(state).length !== 2) return;
     const resultState = state;
@@ -612,6 +669,7 @@ const actions = {
     if (saved) {
       gameEpoch++;
       state = saved;
+      uiStage.drawTapped=state.phase===PHASES.DRAW && !!currentQueuePlayer(state)?.drawnThisRound && !!state.lastDrawResult;
       Sound.setNarratorHost(state.settings.narratorHost || 'original');
       resetNarrationTracking();
       applyAudioSettings(state.settings.audio);
@@ -777,9 +835,10 @@ const actions = {
   'start-game': () => {
     NarratorHosts.stopPreview();
     Sound.unlockAudio();
-    if (!setupNames.every((n) => n.trim().length > 0)) return;
+    if (!validSetupNames(setupNames)) return;
     Sound.play('gather');
-    startNewSeries(state, setupNames, seriesLength, setupIsComputer, setupDeceiverKnowledge);
+    startNewSeries(state, setupNames, seriesLength, setupIsComputer, setupDeceiverKnowledge,
+      {verified:Premium.gameplayVerified(state),challenges:state.settings.teamChallenges===true});
     Analytics.gameStarted();
     resetNarrationTracking();
     Sound.preloadNarration();
@@ -802,6 +861,7 @@ const actions = {
     render();
   },
   'begin-draw': () => {
+    if(state.phase!==PHASES.MAIN || (state.teamChallenge && state.teamChallenge.result===null))return;
     // Looks identical regardless of which branch fires — see engine.js's
     // "Recruit or Die" section and startRound's comment for why nothing
     // here or on screen hints that this round is anything but ordinary.
@@ -823,6 +883,7 @@ const actions = {
     render();
   },
   'begin-final-circle': () => {
+    if(state.phase!==PHASES.MAIN || (state.teamChallenge && state.teamChallenge.result===null))return;
     Sound.play('tap');
     const nextPhase = beginFinalCircleDecision(state);
     uiStage.finalCircleTapped = false;
@@ -857,6 +918,7 @@ const actions = {
   'confirm-draw': () => {
     Sound.play('tap');
     state.phase = PHASES.HAND;
+    persist();
     render();
   },
   'continue-from-hand': () => {
@@ -1292,7 +1354,7 @@ document.addEventListener('input', (e) => {
   const i = Number(e.target.dataset.index);
   setupNames[i] = e.target.value;
   const startBtn = document.querySelector('[data-action="start-game"]');
-  if (startBtn) startBtn.disabled = !setupNames.every((n) => n.trim().length > 0);
+  if (startBtn) startBtn.disabled = !validSetupNames(setupNames);
 });
 
 document.getElementById('menuBtn').addEventListener('click', () => {
