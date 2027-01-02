@@ -1,0 +1,42 @@
+name: Package isolated Deceivers staging preview
+
+on:
+  push:
+    branches:
+      - 'staging/pr18-preview-3cc74586'
+    paths:
+      - '.github/workflows/staging-preview-package.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '3cc74586a7874398f76d5d0f1d41223dd7ebf198'
+          persist-credentials: false
+      - name: Package actual PR static runtime
+        run: |
+          test "$(git rev-parse HEAD)" = "3cc74586a7874398f76d5d0f1d41223dd7ebf198"
+          mkdir -p preview
+          cp index.html preview/
+          cp -a js css assets preview/
+          # Only the six runtime cast voices are selected by the game.
+          # Unselected audition/archive hosts are not part of this preview.
+          rm -rf preview/assets/audio/hosts/aaron preview/assets/audio/hosts/beth preview/assets/audio/hosts/charlotte preview/assets/audio/hosts/david
+          printf '%s\n' "3cc74586a7874398f76d5d0f1d41223dd7ebf198" > preview/PR18_SOURCE_SHA.txt
+          (cd preview && find . -type f -print0 | sort -z | xargs -0 sha256sum > ../checksums.sha256)
+          mv checksums.sha256 preview/
+          test ! -e preview/functions
+          du -sh preview
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deceivers-pr18-preview-3cc74586
+          path: preview/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
