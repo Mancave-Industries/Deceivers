@@ -99,6 +99,8 @@ function renderTeamChallenge() {
   if (now>=c.deadline) {
     resolveTeamChallenge(state,null,now);
     persist();
+    Sound.play('tie');
+    Sound.narrate(['challengeOutcome']);
     return false;
   }
   UI.renderTeamChallenge(state,now);
@@ -114,7 +116,7 @@ function renderTeamChallenge() {
     }
     const tick=Date.now();
     if(tick>=c.deadline) {
-      resolveTeamChallenge(state,null,tick);persist();Sound.stopNarration();Sound.play('tie');render();return;
+      resolveTeamChallenge(state,null,tick);persist();Sound.stopNarration();Sound.play('tie');render();Sound.narrate(['challengeOutcome']);return;
     }
     if(memorising && tick>=c.started+TEAM_MEMORY_MS) {render();return;}
     const label=document.getElementById('team-time');
@@ -254,6 +256,11 @@ function collectPhaseNarration() {
 /* The hand-off line for a human queue turn (computer turns never reach
    this — autoAdvanceComputerTurns returns early for those). Keyed on
    phase+player so a repeat render of the same turn doesn't repeat it. */
+// All private phases (including Draw, which masks Recruit) must use
+// exactly the same anonymous handoff regardless of roles or choices.
+function personalHandoffPhase(phase) {
+  return [PHASES.REVEAL, PHASES.VOTE, PHASES.FINAL_BANISHMENT].includes(phase);
+}
 function collectHandoffNarration() {
   if (!QUEUE_PHASES.includes(state.phase)) {
     lastAnnouncedTurn = null;
@@ -531,7 +538,7 @@ function render() {
   if (narration.length) {
     // Only the public queue seat. Never pass a role, choice or target.
     const handoff = narration.includes('handoff');
-    const name = handoff && currentQueuePlayer(state)?.name;
+    const name = handoff && personalHandoffPhase(state.phase) && currentQueuePlayer(state)?.name;
     const prepared = name && Premium.has(state.settings.narratorHost,name);
     Sound.narrate(narration, null, { publicName: prepared ? name : null });
   }
@@ -627,7 +634,7 @@ const actions = {
   },
   'team-answer':btn=>{
     if(resolveTeamChallenge(state,state.teamChallenge?.choices[Number(btn.dataset.index)])){
-      Sound.stopNarration();Sound.play(state.teamChallenge.reward ? 'gold' : 'tie');persist();render();
+      Sound.stopNarration();Sound.play(state.teamChallenge.reward ? 'gold' : 'tie');persist();render();Sound.narrate(['challengeOutcome']);
     }
   },
   'queue-plunder':()=>{
@@ -674,6 +681,7 @@ const actions = {
       resetNarrationTracking();
       applyAudioSettings(state.settings.audio);
       Sound.preloadNarration();
+      Premium.restoreCached(state.settings.narratorHost, state.players);
       Sound.setMusicEnabled(false);
       document.getElementById('soundBtn').classList.toggle('muted', state.settings.audio === 'off');
       if (state.phase === PHASES.DISCUSS) { startDiscussTimer(); }

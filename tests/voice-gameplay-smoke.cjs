@@ -56,6 +56,7 @@ async function run() {
     await page.click('.screen.active [data-action="new-game"]');
     const inputs = page.locator('.screen.active .name-input');
     for (let i=0; i<await inputs.count(); i++) await inputs.nth(i).fill('Player' + (i+1));
+    await page.evaluate(() => { window.__voiceEvents.length=0; });
     await page.click('.screen.active [data-action="start-game"]');
     await page.waitForFunction(() => window.__voiceEvents.some(e =>
       e.type === 'clip-start' && /^host:timothy:opening_/.test(e.detail.key)
@@ -78,7 +79,45 @@ async function run() {
       document.getElementById('game-narration-status')?.textContent.includes('Playback started')
     , null, {timeout:20000});
     console.log('PASS: Restore Audio keeps the game state and narrator and recovers playback');
+    // Test actual recorded assets for all six characters through the same
+    // Web Audio pipeline used in play, including the neutral team result.
+    await page.evaluate(() => Sound.stopNarration());
+    const all = await page.evaluate(async () => {
+      const result=[];
+      const play=async (host,pool)=>{
+        let started=null;
+        const unsub=Sound._onEvent((type,data)=>{
+          if(type==='clip-start') {started=data.key; Sound.stopNarration();}
+        });
+        await new Promise(resolve=>Sound.narrate([pool],resolve));
+        unsub();
+        result.push({host,pool,started});
+      };
+      for(const {id} of NarratorHosts.hosts){
+        Sound.setNarratorHost(id);
+        for(const pool of ['intro1','handoff','challengeOutcome']) await play(id,pool);
+      }
+      return result;
+    });
+    assert.equal(all.length,18);
+    for(const entry of all) assert.ok(entry.started?.startsWith('host:'+entry.host+':'),JSON.stringify(entry));
+    console.log('PASS: all six selected narrators decode and start opening, handoff and challenge result (18 real MP3s)');
+    // An actual 404 must play an alternate in the same character's voice.
     assert.equal(errors.length,0, 'JavaScript errors: ' + errors.join('; '));
+    const failurePage=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+    await failurePage.route('**/assets/audio/hosts/victor/opening/opening_001.mp3', route=>route.fulfill({status:404,body:''}));
+    await failurePage.goto('http://127.0.0.1:'+server.address().port+'/');
+    // User gesture to unlock WebAudio, not autoplay assumptions.
+    await failurePage.click('[data-action="title-open-settings"]');
+    const actual=await failurePage.evaluate(async()=>{
+      Sound.setEnabled(true);Sound.setNarrationLevel('full');await Sound.unlockAudio();
+      Sound.setNarratorHost('victor');Sound._setRandom(()=>0);
+      let key=null;const unsub=Sound._onEvent((type,data)=>{if(type==='clip-start'){key=data.key;Sound.stopNarration();}});
+      await new Promise(resolve=>Sound.narrate(['intro1'],resolve));unsub();return key;
+    });
+    assert.equal(actual,'host:victor:opening_002');
+    console.log('PASS: real missing MP3 uses a same-voice alternate, without changing character');
+    await failurePage.close();
   } finally {
     await browser.close();
     await new Promise(resolve => server.close(resolve));

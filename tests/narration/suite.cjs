@@ -112,9 +112,20 @@ function gameChecks(g) {
   if (!g.reachedResults) problems.push('did not reach Results');
   if (g.errors.length) problems.push(...g.errors.slice(0, 5));
   const N = loadNarration();
-  for (const n of narrations(g)) for (const p of n.d.pools) if (!N.POOLS[p]) problems.push(`unknown pool ${p}`);
+  for (const n of narrations(g)) for (const p of n.d.pools) if (!N.POOLS[p] && !N.AUXILIARY_POOLS[p]) problems.push(`unknown pool ${p}`);
   for (const c of clipStarts(g)) if (c.d.key === '16_C' || c.d.key === '35_C') problems.push(`played ${c.d.key}`);
-  // no two clips audible at once: every clip-start must come after previous clip ended or was superseded
+  // Track actual source lifecycle, including fast supersession.
+  let playing = null;
+  for (const e of g.events) {
+    if (e.type === 'clip-start') {
+      if (playing) problems.push(`overlap: ${playing.key} / ${e.d.key}`);
+      playing = e.d;
+    }
+    if (e.type === 'clip-end') {
+      if (!playing || e.d.key !== playing.key || e.d.generation !== playing.generation) problems.push(`unmatched clip-end: ${e.d.key}`);
+      playing = null;
+    }
+  }
   return problems;
 }
 

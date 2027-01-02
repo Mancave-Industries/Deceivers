@@ -110,7 +110,9 @@ const NARRATION = (() => {
      than an inclusion set, so a newly added pool defaults to essential
      (Partial-included) unless it's deliberately added here. */
   const PARTIAL_EXCLUDED_POOLS = new Set(['handoff']);
-  const ESSENTIAL_POOLS = new Set(Object.keys(POOLS).filter((p) => !PARTIAL_EXCLUDED_POOLS.has(p)));
+  // The optional challenge extension reuses an existing approved line.
+  const AUXILIARY_POOLS = { challengeOutcome: [27] };
+  const ESSENTIAL_POOLS = new Set([...Object.keys(POOLS), ...Object.keys(AUXILIARY_POOLS)].filter((p) => !PARTIAL_EXCLUDED_POOLS.has(p)));
 
   function clipKey(line, takeIndex) {
     return `${String(line).padStart(2, '0')}_${'ABC'[takeIndex]}`;
@@ -128,5 +130,5 @@ const NARRATION = (() => {
     return keys;
   }
 
-  return { VERSION, BASE, TAKES, SCRIPT, POOLS, ESSENTIAL_POOLS, clipKey, clipUrl, allClipKeys };
+  return { VERSION, BASE, TAKES, SCRIPT, POOLS, AUXILIARY_POOLS, ESSENTIAL_POOLS, clipKey, clipUrl, allClipKeys };
 })();

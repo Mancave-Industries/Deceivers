@@ -85,8 +85,8 @@ jobs:
         timeout-minutes: 5
       - run: npm run test:extras-ui
         timeout-minutes: 5
-      - name: Verify mobile game starts selected host narration
-        timeout-minutes: 2
+      - name: Verify mobile audio and all six cast narrators
+        timeout-minutes: 5
         run: node tests/voice-gameplay-smoke.cjs
       - run: npm run audit:banishment
       - name: Summarise latest fixes

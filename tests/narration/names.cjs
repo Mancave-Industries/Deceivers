@@ -116,3 +116,27 @@ test('restoring an exhausted pass in setup immediately reveals gameplay activati
   assert.equal(p.gameplayVerified(s),true);
   assert.equal(renders,2);
 });
+
+test('saved-game personalised handovers restore from local cache without any provider calls',async()=>{
+  const cache=new Map(),storage=new Map([['deceivers-pass-v1','demo']]),calls=[];
+  function runtime(){
+    return vm.runInNewContext(fs.readFileSync('js/premium.js','utf8')+';Premium',{
+      crypto,TextEncoder,Response,AbortSignal,location:{origin},
+      localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
+      document:{getElementById:()=>({classList:{contains:()=>false}})},UI:{hideModal(){}},
+      caches:{open:async()=>({match:k=>cache.get(k)?.clone(),put:(k,r)=>cache.set(k,r),delete:k=>cache.delete(k)})},
+      state:{phase:'setup',settings:{narratorHost:'cate'}},PHASES:{SETUP:'setup'},NarratorHosts:{find:()=>true},
+      Sound:{decodePersonal:async bytes=>new Uint8Array(bytes)[0]},setupNames:['Ada','Bot'],setupIsComputer:[false,true],
+      fetch:async(url,o)=>{const b=JSON.parse(o.body);calls.push(b);return b.action==='restore'?Response.json({used:0}):new Response(new Uint8Array([b.variant+1]));}
+    });
+  }
+  let p=runtime();await p.actions['premium-prepare']();assert.equal(calls.filter(x=>x.action==='line').length,2);
+  calls.length=0;p=runtime();
+  await p.restoreCached('cate',[{name:'Ada'},{name:'Bot',isComputer:true}]);
+  assert.equal(p.has('cate','Ada'),true);
+  assert.deepEqual([p.pick('cate','Ada'),p.pick('cate','Ada')],[1,2]);
+  assert.equal(p.has('cate','Bot'),false);assert.equal(calls.length,0);
+  p.actions['premium-toggle']();assert.equal(p.pick('cate','Ada'),null);
+  p=runtime();await p.restoreCached('cate',[{name:'Ada'}]);assert.equal(p.has('cate','Ada'),false);
+  assert.equal(calls.length,0);
+});

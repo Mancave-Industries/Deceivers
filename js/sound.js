@@ -40,6 +40,8 @@ const Sound = (() => {
   let enabled = false;
   let musicEnabled = false;
   let musicState = null;
+  let effectsBus = null;
+  let effectsEpoch = 0;
   let ctx = null;
   let lastContextInterrupted = false;
   // 'full' or 'partial' -- which narration pools narrate() will actually
@@ -72,7 +74,16 @@ const Sound = (() => {
 
   function setEnabled(value) {
     enabled = !!value;
-    if (!enabled) stopNarration();
+    if (!enabled) {
+      effectsEpoch++;
+      stopNarration();
+      stopMusic(true);
+      if (effectsBus) {
+        try { effectsBus.disconnect(); } catch (e) { /* already disconnected */ }
+        effectsBus = null;
+      }
+      if (typeof NarratorHosts !== 'undefined') NarratorHosts.stopPreview();
+    }
   }
 
   function setNarrationLevel(value) {
@@ -100,7 +111,7 @@ const Sound = (() => {
   const CHORD_GLIDE_SECONDS = 2.5;
 
   function startMusic() {
-    if (!musicEnabled || musicState) return;
+    if (!enabled || !musicEnabled || musicState) return;
     try {
       const c = getCtx();
       const t0 = c.currentTime;
@@ -157,7 +168,7 @@ const Sound = (() => {
     }
   }
 
-  function stopMusic() {
+  function stopMusic(immediate = false) {
     if (!musicState) return;
     try {
       const c = getCtx();
@@ -166,8 +177,13 @@ const Sound = (() => {
       if (progressionTimer) clearInterval(progressionTimer);
       master.gain.cancelScheduledValues(t0);
       master.gain.setValueAtTime(master.gain.value, t0);
-      master.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.4);
-      nodes.forEach((n) => n.stop(t0 + 1.5));
+      if (immediate) {
+        master.disconnect();
+        nodes.forEach(n => { try { n.stop(); } catch (e) { /* already stopped */ } });
+      } else {
+        master.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.4);
+        nodes.forEach((n) => n.stop(t0 + 1.5));
+      }
     } catch (e) {
       /* ignore */
     }
@@ -229,16 +245,19 @@ const Sound = (() => {
   const VOICE_GAIN = 1.0;
   const CLIP_READY_TIMEOUT_MS = 8500;
   const DECODED_LIMIT = 30;
-  const FADE_OUT_SECONDS = 0.08;
+  const FALLBACK_TIMEOUT_MS = 2500;
   const PRIMED_POOLS = ['handoff', 'nightFalls', 'gather', 'votingBegins'];
 
   let random = Math.random;
   const lastTake = {};
   const bytesCache = new Map();
   const decodedCache = new Map();
+  const decoding = new Map();
+  let contextEpoch = 0;
   const primed = {};
   let narrationGeneration = 0;
   let currentVoice = null;
+  let activeFinish = null;
   let preloadStarted = false;
   const listeners = [];
 
@@ -252,6 +271,7 @@ const Sound = (() => {
   function setNarratorHost(id) {
     const next = typeof NarratorHosts !== 'undefined' && NarratorHosts.find(id) ? id : 'original';
     if (next !== narratorHost) {
+      stopNarration();
       narratorHost = next;
       Object.keys(primed).forEach(pool => delete primed[pool]);
       preloadStarted = false;
@@ -299,6 +319,11 @@ const Sound = (() => {
   function recoverAudio() {
     if (!enabled) return Promise.resolve(false);
     stopNarration();
+    stopMusic(true);
+    effectsEpoch++;
+    effectsBus = null;
+    contextEpoch++;
+    decoding.clear();
     const previous = ctx;
     ctx = null;
     lastContextInterrupted = false;
@@ -321,45 +346,71 @@ const Sound = (() => {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeOnForeground(); });
   window.addEventListener('pageshow', resumeOnForeground);
   window.addEventListener('focus', resumeOnForeground);
-  function choiceBuffer(choice) {
-    const result = withTimeout(decodeClip(choice.key), CLIP_READY_TIMEOUT_MS);
-    return choice.fallbackKey ? result.catch(() => withTimeout(decodeClip(choice.fallbackKey), CLIP_READY_TIMEOUT_MS)) : result;
+  // Keep the selected character even when one recording is unavailable.
+  // Never substitute another character or device-generated speech.
+  async function choiceBuffer(choice) {
+    try {
+      return { buffer: await withTimeout(decodeClip(choice.key), CLIP_READY_TIMEOUT_MS), choice };
+    } catch (error) {
+      if (!choice.fallbackKey) throw error;
+      const alternate = { ...choice, key: choice.fallbackKey };
+      return { buffer: await withTimeout(decodeClip(alternate.key), FALLBACK_TIMEOUT_MS), choice: alternate };
+    }
   }
   function fetchClip(key) {
     if (!bytesCache.has(key)) {
-      const p = fetch((typeof NarratorHosts !== 'undefined' && NarratorHosts.clipUrl(key)) || NARRATION.clipUrl(key)).then((r) => {
+      const url = (typeof NarratorHosts !== 'undefined' && NarratorHosts.clipUrl(key)) || NARRATION.clipUrl(key);
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const request = Promise.resolve().then(() => fetch(url, controller ? { signal: controller.signal } : undefined)).then(r => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.arrayBuffer();
       });
-      p.catch(() => bytesCache.delete(key)); // allow a later retry
+      const p = withTimeout(request, CLIP_READY_TIMEOUT_MS);
+      p.catch(() => {
+        if (controller) controller.abort();
+        if (bytesCache.get(key) === p) bytesCache.delete(key);
+      });
       bytesCache.set(key, p);
     }
     return bytesCache.get(key);
+  }
+
+  function decodeBytes(c, bytes) {
+    return withTimeout(new Promise((resolve, reject) => {
+      try {
+        const p = c.decodeAudioData(bytes.slice(0), resolve, reject);
+        if (p && typeof p.then === 'function') p.then(resolve, reject);
+      } catch (e) { reject(e); }
+    }), CLIP_READY_TIMEOUT_MS);
   }
 
   function decodeClip(key) {
     if (decodedCache.has(key)) {
       const b = decodedCache.get(key);
       decodedCache.delete(key);
-      decodedCache.set(key, b); // most-recently-used to the back
+      decodedCache.set(key, b);
       return Promise.resolve(b);
     }
-    return fetchClip(key).then((buf) => new Promise((resolve, reject) => {
-      let settled = false;
-      const ok = (b) => { if (!settled) { settled = true; resolve(b); } };
-      const fail = (e) => { if (!settled) { settled = true; reject(e || new Error('decode failed')); } };
-      try {
-        // slice(): decodeAudioData detaches its input; keep the cached bytes reusable.
-        const p = getCtx(false).decodeAudioData(buf.slice(0), ok, fail);
-        if (p && typeof p.then === 'function') p.then(ok, fail);
-      } catch (e) {
-        fail(e);
-      }
-    })).then((b) => {
+    if (decoding.has(key)) return decoding.get(key);
+    const epoch = contextEpoch;
+    let c;
+    try { c = getCtx(false); } catch (e) { return Promise.reject(e); }
+    const p = withTimeout(fetchClip(key).then(buf => decodeBytes(c, buf)), CLIP_READY_TIMEOUT_MS).then(b => {
+      if (epoch !== contextEpoch) throw new Error('Audio context replaced');
       decodedCache.set(key, b);
       while (decodedCache.size > DECODED_LIMIT) decodedCache.delete(decodedCache.keys().next().value);
       return b;
     });
+    decoding.set(key, p);
+    p.then(() => {
+      if (decoding.get(key) === p) decoding.delete(key);
+    }, () => {
+      if (decoding.get(key) === p) {
+        decoding.delete(key);
+        bytesCache.delete(key); // corrupt or unavailable files can be retried
+      }
+    });
+    return p;
   }
 
   function withTimeout(promise, ms) {
@@ -377,7 +428,7 @@ const Sound = (() => {
   }
 
   function pickFresh(poolName) {
-    const pool = NARRATION.POOLS[poolName];
+    const pool = NARRATION.POOLS[poolName] || NARRATION.AUXILIARY_POOLS[poolName];
     if (!pool || !pool.length) return null;
     const line = pool[Math.floor(random() * pool.length)];
     const take = chooseTake(line);
@@ -390,7 +441,7 @@ const Sound = (() => {
     if (c) {
       delete primed[poolName];
       // The same line may have played via another pool since this was primed.
-      if ((NARRATION.TAKES[c.line] || 0) > 1 && c.take === lastTake[c.line]) {
+      if (!c.key.startsWith('host:') && (NARRATION.TAKES[c.line] || 0) > 1 && c.take === lastTake[c.line]) {
         const take = chooseTake(c.line);
         return { pool: poolName, line: c.line, take, key: NARRATION.clipKey(c.line, take) };
       }
@@ -399,14 +450,21 @@ const Sound = (() => {
     return pickFresh(poolName);
   }
 
+  function selectedChoice(choice) {
+    if (narratorHost === 'original' || typeof NarratorHosts === 'undefined') return choice;
+    if (choice.key.startsWith('host:' + narratorHost + ':')) return choice;
+    const key = NarratorHosts.pickPoolKey(narratorHost, choice.pool, random);
+    return key ? { ...choice, key, fallbackKey: NarratorHosts.alternatePoolKey(narratorHost, choice.pool, key) } : null;
+  }
+
   function prime(poolName) {
     if (!enabled || primed[poolName]) return;
     const c = pickFresh(poolName);
     if (!c) return;
-    const key = narratorHost !== 'original' && typeof NarratorHosts !== 'undefined'
-      ? NarratorHosts.pickPoolKey(narratorHost, poolName, random) : null;
-    primed[poolName] = key ? { ...c, key, fallbackKey: c.key } : c;
-    decodeClip(primed[poolName].key).catch(() => {});
+    const choice = selectedChoice(c);
+    if (!choice) return;
+    primed[poolName] = choice;
+    decodeClip(choice.key).catch(() => {});
   }
 
   /* Preload only opening clips. Fetching all 115 original takes at the
@@ -418,43 +476,54 @@ const Sound = (() => {
   }
 
   let handoffPending = false;
-  function dismissHandoff() { handoffPending = false; }
-  function decodePersonal(bytes) {
-    return new Promise((resolve,reject)=>getCtx(false).decodeAudioData(bytes,resolve,reject));
+  function dismissHandoff() {
+    handoffPending = false;
+    if (currentVoice?.pool === 'handoff') currentVoice.cancel();
   }
-  document.addEventListener('visibilitychange', () => { if (document.hidden) dismissHandoff(); });
-  function stopVoice() {
-    dismissHandoff();
-    if (!currentVoice) return;
-    const { src, gain } = currentVoice;
-    currentVoice = null;
-    try {
-      const t = getCtx(false).currentTime;
-      gain.gain.cancelScheduledValues(t);
-      gain.gain.setValueAtTime(gain.gain.value, t);
-      gain.gain.linearRampToValueAtTime(0.0001, t + FADE_OUT_SECONDS);
-      src.stop(t + FADE_OUT_SECONDS + 0.01);
-    } catch (e) {
-      try { src.stop(); } catch (e2) { /* already stopped */ }
+  function decodePersonal(bytes) { return decodeBytes(getCtx(false), bytes); }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      stopNarration();
+      stopMusic(true);
+      effectsEpoch++;
+      if (effectsBus) {
+        try { effectsBus.disconnect(); } catch (e) { /* already disconnected */ }
+        effectsBus = null;
+      }
     }
+  });
+  window.addEventListener('pagehide', stopNarration);
+  function stopVoice() {
+    handoffPending = false;
+    if (currentVoice) currentVoice.cancel();
   }
 
   function stopNarration() {
     narrationGeneration++;
     stopVoice();
+    const previous = activeFinish;
+    activeFinish = null;
+    // Finish obsolete callbacks asynchronously to avoid re-entering render
+    // while the caller is still changing screens or switching hosts.
+    if (previous) Promise.resolve().then(previous);
   }
 
   function playBuffer(buffer, choice, generation, done) {
-    let ended = false;
-    let watchdog = null;
-    let src = null;
+    let ended = false, started = false, starting = true, endedDuringStart = false;
+    let watchdog = null, src = null;
     const end = () => {
       if (ended) return;
       ended = true;
       clearTimeout(watchdog);
-      if (currentVoice && currentVoice.src === src) currentVoice = null;
-      emit('clip-end', { key: choice.key, generation });
+      if (currentVoice?.src === src) currentVoice = null;
+      if (started) emit('clip-end', { key: choice.key, generation });
       done();
+    };
+    const cancel = () => {
+      // Stop immediately, including when a suspended context might otherwise
+      // resume a stale source. No overlapping tail after a new line starts.
+      try { src?.stop(); } catch (e) { /* already stopped */ }
+      end();
     };
     try {
       const c = getCtx();
@@ -464,20 +533,23 @@ const Sound = (() => {
       const gain = c.createGain();
       gain.gain.value = VOICE_GAIN;
       src.connect(gain).connect(c.destination);
-      src.onended = end;
-      currentVoice = { src, gain };
-      lastTake[choice.line] = choice.take;
+      src.onended = () => { if (starting) endedDuringStart = true; else end(); };
+      currentVoice = { src, pool: choice.pool, cancel };
       src.start();
+      started = true;
+      starting = false;
+      lastTake[choice.line] = choice.take;
       emit('clip-start', { key: choice.key, line: choice.line, take: 'ABC'[choice.take], pool: choice.pool, duration: buffer.duration, generation });
-      watchdog = setTimeout(end, (buffer.duration + 1.5) * 1000);
+      if (endedDuringStart) end();
+      else if (!ended) watchdog = setTimeout(cancel, (buffer.duration + 1.5) * 1000);
     } catch (e) {
       emit('clip-failed', { key: choice.key, error: String((e && e.message) || e) });
-      end();
+      cancel();
     }
   }
 
   /* Speaks one line from each named pool, in order, with a short pause
-     between them. Supersedes (fades out) anything already speaking.
+     between them. Supersedes anything already speaking.
      onEnd fires exactly once: when the last line ends, when every line
      failed, when sound is off, or when a newer announcement replaces
      this one. opts.delay (seconds) holds the first line back — e.g. to
@@ -486,28 +558,20 @@ const Sound = (() => {
     const poolNames = narrationLevel === 'partial'
       ? (poolNamesIn || []).filter((p) => NARRATION.ESSENTIAL_POOLS.has(p))
       : poolNamesIn;
-    const generation = ++narrationGeneration;
-    stopVoice();
+    stopNarration();
+    const generation = narrationGeneration;
     let finished = false;
     const finish = () => {
       if (finished) return;
       finished = true;
+      if (activeFinish === finish) activeFinish = null;
       emit('narrate-end', { generation, superseded: generation !== narrationGeneration });
       if (onEnd) { try { onEnd(); } catch (e) { /* ignore */ } }
     };
-    if (!enabled || !poolNames || !poolNames.length) { finish(); return; }
-    handoffPending = !!opts.publicName && poolNames.includes('handoff');
-    const choices = poolNames.map(choose).filter(Boolean).map(choice => {
-      // The established phase/public-reveal gates choose the pool. Substitute
-      // only reviewed, recorded public lines for the selected host; the old
-      // audio is the reliable per-clip fallback on download/decode failure.
-      if (narratorHost !== 'original' && typeof NarratorHosts !== 'undefined') {
-        if (choice.key.startsWith('host:')) return choice; // already primed for this host
-        const key = NarratorHosts.pickPoolKey(narratorHost, choice.pool, random);
-        if (key) return { ...choice, key, fallbackKey: choice.key };
-      }
-      return choice;
-    });
+    if (!enabled || document.hidden || !poolNames || !poolNames.length) { finish(); return; }
+    activeFinish = finish;
+    handoffPending = poolNames.includes('handoff');
+    const choices = poolNames.map(choose).filter(Boolean).map(selectedChoice).filter(Boolean);
     choices.forEach((c) => decodeClip(c.key).catch(() => {}));
     emit('narrate', { generation, pools: poolNames.slice(), clips: choices.map((c) => c.key) });
     setTimeout(() => poolNames.forEach((p) => { if (PRIMED_POOLS.indexOf(p) !== -1) prime(p); }), 0);
@@ -516,16 +580,17 @@ const Sound = (() => {
     const next = () => {
       if (generation !== narrationGeneration || !enabled || i >= choices.length) { finish(); return; }
       const choice = choices[i++];
-      const named = choice.pool === 'handoff' && opts.publicName;
-      if (named && !handoffPending) { next(); return; }
+      const handoff = choice.pool === 'handoff';
+      const named = handoff && opts.publicName;
+      if (handoff && !handoffPending) { next(); return; }
       const recorded = () => {
-        if (generation !== narrationGeneration || !enabled || (named && !handoffPending)) { finish(); return; }
-        choiceBuffer(choice).then((buffer) => {
+        if (generation !== narrationGeneration || !enabled || (handoff && !handoffPending)) { finish(); return; }
+        choiceBuffer(choice).then(({ buffer, choice: actualChoice }) => {
           if (generation !== narrationGeneration || !enabled) { finish(); return; }
           const proceed = () => {
             if (generation !== narrationGeneration || !enabled) { finish(); return; }
-            if (named && !handoffPending) { next(); return; }
-            playBuffer(buffer, choice, generation, () => setTimeout(next, i < choices.length ? gapMs : 0));
+            if (handoff && !handoffPending) { next(); return; }
+            playBuffer(buffer, actualChoice, generation, () => setTimeout(next, i < choices.length ? gapMs : 0));
           };
           const c = getCtx(false);
           if (c.state === 'running') { proceed(); return; }
@@ -547,7 +612,7 @@ const Sound = (() => {
           next();
         });
       };
-      const custom = named && Premium.pick(narratorHost,opts.publicName);
+      const custom = named && typeof Premium !== 'undefined' && Premium.pick(narratorHost,opts.publicName);
       if (custom && getCtx(false).state === 'running') {
         playBuffer(custom,{...choice,key:'personal-handoff'},generation,next);
       } else recorded();
@@ -576,10 +641,18 @@ const Sound = (() => {
     if (!enabled) { done(); return; }
     const riseSeconds = crescendoMusic(0.17, 0.9);
     narrate([isFinal ? 'finalVotingBegins' : 'votingBegins'], done, { delay: riseSeconds });
-    setTimeout(done, (riseSeconds + VOTING_MAX_SECONDS) * 1000);
+    const votingFinish = activeFinish;
+    setTimeout(() => { if (!called) { if (activeFinish === votingFinish) stopNarration(); done(); } }, (riseSeconds + VOTING_MAX_SECONDS) * 1000);
   }
 
   /* ---------- Primitives ---------- */
+  function effectsDestination(c) {
+    if (!effectsBus) {
+      effectsBus = c.createGain();
+      effectsBus.connect(c.destination);
+    }
+    return effectsBus;
+  }
 
   function envTone(freq, { type = 'sine', start = 0, dur = 0.18, peak = 0.16, attack = 0.012, endFreq = null } = {}) {
     const c = getCtx();
@@ -592,7 +665,7 @@ const Sound = (() => {
     gain.gain.setValueAtTime(0.0001, t0);
     gain.gain.exponentialRampToValueAtTime(peak, t0 + attack);
     gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    osc.connect(gain).connect(c.destination);
+    osc.connect(gain).connect(effectsDestination(c));
     osc.start(t0);
     osc.stop(t0 + dur + 0.05);
   }
@@ -610,7 +683,7 @@ const Sound = (() => {
       gain.gain.setValueAtTime(0.0001, t0);
       gain.gain.exponentialRampToValueAtTime(p, t0 + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-      osc.connect(gain).connect(c.destination);
+      osc.connect(gain).connect(effectsDestination(c));
       osc.start(t0);
       osc.stop(t0 + dur + 0.05);
     });
@@ -633,7 +706,7 @@ const Sound = (() => {
     gain.gain.setValueAtTime(0.0001, t0);
     gain.gain.exponentialRampToValueAtTime(peak, t0 + 0.006);
     gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    src.connect(filter).connect(gain).connect(c.destination);
+    src.connect(filter).connect(gain).connect(effectsDestination(c));
     src.start(t0);
     src.stop(t0 + dur + 0.02);
   }
@@ -681,7 +754,7 @@ const Sound = (() => {
     gain.gain.setValueAtTime(0.0001, t0);
     gain.gain.exponentialRampToValueAtTime(peak, t0 + 0.004);
     gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    src.connect(filter).connect(gain).connect(c.destination);
+    src.connect(filter).connect(gain).connect(effectsDestination(c));
     src.start(t0);
     src.stop(t0 + dur + 0.02);
   }
@@ -740,7 +813,7 @@ const Sound = (() => {
       gain.gain.setValueAtTime(0.0001, t0);
       gain.gain.exponentialRampToValueAtTime(0.12, t0 + 0.4);
       gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.7);
-      osc.connect(gain).connect(c.destination);
+      osc.connect(gain).connect(effectsDestination(c));
       osc.start(t0);
       lfo.start(t0);
       osc.stop(t0 + 1.8);
@@ -822,13 +895,14 @@ const Sound = (() => {
   };
 
   function play(name, delay = 0) {
-    if (!enabled) return;
+    if (!enabled || document.hidden) return;
     const cue = cues[name];
     if (!cue) return;
     emit('sfx', { name, delay });
     try {
       if (delay > 0) {
-        setTimeout(() => { try { cue(); } catch (e) { /* ignore */ } }, delay * 1000);
+        const epoch = effectsEpoch;
+        setTimeout(() => { if (!enabled || epoch !== effectsEpoch) return; try { cue(); } catch (e) { /* ignore */ } }, delay * 1000);
       } else {
         cue();
       }

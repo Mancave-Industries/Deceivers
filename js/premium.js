@@ -2,7 +2,7 @@
 const Premium = (() => {
   const storage='deceivers-pass-v1';
   let code='', ready=new Map(), busy=false, enabled=true, verifiedSetup=null;
-  try { code=localStorage.getItem(storage)||''; } catch {}
+  try { code=localStorage.getItem(storage)||''; enabled=localStorage.getItem(storage+'-names')!=='off'; } catch {}
   const button=(id,label,primary=false)=>'<button type="button" class="btn btn-block '+(primary?'btn-primary':'btn-ghost')+'" data-action="'+id+'" style="margin-top:10px">'+label+'</button>';
   const entry=()=>button('premium', code?'Premium · Prepare player names':'Explore Premium');
   const status=msg=>{const el=document.getElementById('premium-status');if(el) el.textContent=msg;};
@@ -71,9 +71,41 @@ const Premium = (() => {
     }catch{status('Unable to verify. Check the code, or reload your payment return link to retry.');}
   }
   const key=(h,n)=>h+'|'+n.trim().normalize('NFC');
+  async function cacheUrl(pass,id,variant) {
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode([pass,id,variant].join('|')));
+    return location.origin+'/__voices/'+Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+  }
+  function remember(id,variant,buffer) {
+    if(!ready.has(id)) ready.set(id,[]);
+    ready.get(id)[variant]=buffer;
+  }
+  // Recover previously prepared names from device storage only. Never call
+  // a purchase or generation endpoint from a saved or in-progress game.
+  async function restoreCached(host,players) {
+    if(!code || !enabled || !NarratorHosts.find(host)) return;
+    const pass=code;
+    try {
+      const cache=await caches.open('deceivers-personal-v1');
+      for(const player of players) {
+        if(player.isComputer || !player.name || !enabled || code!==pass) continue;
+        const id=key(host,player.name);
+        for(const variant of [0,1]) {
+          if(ready.get(id)?.[variant]) continue;
+          const url=await cacheUrl(pass,id,variant);
+          const hit=await cache.match(url);
+          if(!hit) continue;
+          try {
+            const buffer=await Sound.decodePersonal(await hit.arrayBuffer());
+            if(code===pass && enabled) remember(id,variant,buffer);
+          } catch { if(cache.delete) await cache.delete(url); }
+        }
+      }
+    } catch { /* standard handovers remain available */ }
+  }
   async function prepare(){
     if(!code || busy || state.phase!==PHASES.SETUP) return;
-    const host=state.settings.narratorHost;
+    const host=state.settings.narratorHost, pass=code, selectedState=state;
+    const stillPreparing=()=>state===selectedState && state.phase===PHASES.SETUP && state.settings.narratorHost===host && code===pass;
     const names=[...new Set(setupNames.filter((_,i)=>!setupIsComputer[i]).map(n=>n.trim().normalize('NFC')))];
     if(!NarratorHosts.find(host)||!names.length||names.some(n=>!/^\p{L}[\p{L}\p{M} ’'-]{0,17}$/u.test(n)))
       return status('Choose a cast narrator and enter a short first name for each human player.');
@@ -85,28 +117,31 @@ const Premium = (() => {
       const jobs=[];
       for(const name of names) for(const variant of [0,1]){
         const id=key(host,name);
-        const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode([code,id,variant].join('|')));
-        const url=location.origin+'/__voices/'+Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+        const url=await cacheUrl(pass,id,variant);
         jobs.push({id,name,variant,url,existing:await cache.match(url)});
       }
       const missing=jobs.filter(j=>!j.existing).length;
-      if(missing && missing>120-(await call('restore',{code})).used) throw Error('Too few lines left for these names. You can continue with standard narration.');
+      if(!stillPreparing()) return;
+      if(missing && missing>120-(await call('restore',{code:pass})).used) throw Error('Too few lines left for these names. You can continue with standard narration.');
       for (const {id,name,variant,url,existing} of jobs) {
-        if(!document.getElementById('premium-status')||document.getElementById('modalOverlay').classList.contains('hidden')) break;
+        if(!stillPreparing()||!document.getElementById('premium-status')||document.getElementById('modalOverlay').classList.contains('hidden')) break;
         status('Preparing '+(count+1)+' of '+jobs.length+'…');
-        const bytes=existing?await existing.arrayBuffer():await call('line',{code,host,name,variant});
+        const bytes=existing?await existing.arrayBuffer():await call('line',{code:pass,host,name,variant});
+        let buffer;
+        try { buffer=await Sound.decodePersonal(bytes); }
+        catch(e) { if(existing && cache.delete) await cache.delete(url); throw e; }
         if(!existing) await cache.put(url,new Response(bytes.slice(0)));
-        const buffer=await Sound.decodePersonal(bytes);
-        if(!ready.has(id)) ready.set(id,[]);
-        ready.get(id)[variant]=buffer;
+        if(!stillPreparing()) break;
+        remember(id,variant,buffer);
         count++;
       }
-      enabled=true;
+      if(stillPreparing()) { enabled=true; try {localStorage.setItem(storage+'-names','on');} catch {} }
       status(count+' lines ready. Return to setup to play.');
     }catch(e){status(e.message+' Standard narration remains available.');}
     finally{busy=false;}
   }
   function pick(host,name){
+    if(!enabled) return null;
     const pair=ready.get(key(host,name));
     if(!pair?.[0] || !pair?.[1]) return null;
     pair.next=1-(pair.next??1);
@@ -161,7 +196,7 @@ const Premium = (() => {
       } catch {btn.disabled=false;status('Could not verify Premium. Scores unchanged.');}
     },
     premium:open,
-    'premium-toggle':()=>{enabled=!enabled;UI.hideModal();},
+    'premium-toggle':()=>{enabled=!enabled;try {localStorage.setItem(storage+'-names',enabled?'on':'off');}catch{};UI.hideModal();},
     'premium-close':()=>UI.hideModal(),
     'premium-recover':()=>!busy && UI.showModal('Restore Premium','<label>Private restore code<input id="pass-code" class="name-input-premium" style="width:100%;padding:12px;font-size:16px" autocomplete="off"></label>'+button('premium-restore','Restore',true)+foot),
     'premium-restore':()=>restore(),
@@ -199,5 +234,5 @@ const Premium = (() => {
     if(s.robinHoodUsed) return '<p class="small-note">Robin Hood played after game '+s.robinHoodUsed+'.</p>';
     return robinHoodPreview(s).length ? button('robin-hood','Robin Hood · Preview swap') : '';
   }
-  return {entry,actions,pick,has,returned,seriesButton,gameplayVerified,gameplayEntry};
+  return {entry,actions,pick,has,restoreCached,returned,seriesButton,gameplayVerified,gameplayEntry};
 })();
