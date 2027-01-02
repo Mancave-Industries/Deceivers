@@ -109,7 +109,7 @@ function renderTeamChallenge() {
     Sound.narrate(['gather']);
   }
   // Update just the clock unless the memory reveal window has ended.
-  const snapshot=state, memorising=!!q.memory && now<c.started+TEAM_MEMORY_MS;
+  const snapshot=state, memorising=!!q.memory && now<teamMemoryDeadline(state,q);
   challengeTimer=setInterval(()=>{
     if(state!==snapshot || state.phase!==PHASES.MAIN || state.teamChallenge!==c || c.result!==null) {
       clearInterval(challengeTimer);challengeTimer=null;return;
@@ -118,7 +118,7 @@ function renderTeamChallenge() {
     if(tick>=c.deadline) {
       resolveTeamChallenge(state,null,tick);persist();Sound.stopNarration();Sound.play('tie');render();Sound.narrate(['challengeOutcome']);return;
     }
-    if(memorising && tick>=c.started+TEAM_MEMORY_MS) {render();return;}
+    if(memorising && tick>=teamMemoryDeadline(snapshot,q)) {render();return;}
     const label=document.getElementById('team-time');
     if(label) label.textContent=Math.max(0,Math.ceil((c.deadline-tick)/1000));
   },200);

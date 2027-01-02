@@ -253,7 +253,7 @@ UI.renderSetup = function renderSetup(names, seriesLength, isComputer, deceiverK
     <div class="panel" style="margin-top:10px;">
       <div class="panel-title">Team Challenges</div>
       <button type="button" class="btn btn-ghost btn-block" aria-pressed="${state.settings.teamChallenges === true}" data-action="toggle-team-challenges">Team challenges: ${state.settings.teamChallenges === true ? 'On' : 'Off'}</button>
-      <p class="small-note">Optional 45-second puzzles between rounds. Solve together to earn gold. Premium adds more puzzles and Double or Nothing.</p>
+      <p class="small-note">Optional 45–60-second case files: crack codes, solve mysteries and test your memory together. Premium adds harder puzzles and Double or Nothing.</p>
     </div>
     <div class="spacer"></div>
     <button class="btn btn-primary btn-block" data-action="start-game" ${allValid ? '' : 'disabled'}>Seal The Roles &amp; Begin</button>`;
@@ -309,6 +309,7 @@ UI.renderReveal = function renderReveal(state, tapped) {
 UI.renderMain = function renderMain(state) {
   const living = livingPlayers(state);
   const seriesNote = state.seriesLength > 1 ? `Game ${state.seriesGame} of ${state.seriesLength} — ` : '';
+  const completedPuzzle = state.teamChallenge?.result ? currentTeamPuzzle(state) : null;
   screen('main').innerHTML = `
     ${privacyBadge('public')}
     <div class="screen-title-row">${state.finalCircleActive ? 'The Final Circle' : `Round ${state.round}`}</div>
@@ -318,7 +319,7 @@ UI.renderMain = function renderMain(state) {
       <div><div class="prize-pot-value">${state.prizePot}</div><div class="prize-pot-label">Prize Pot</div></div>
       ${iconUse(ICONS.coin, 'icon icon-lg')}
     </div>
-    ${state.teamChallenge?.result ? `<div class="panel" role="status"><div class="panel-title">Team Challenge — ${state.teamChallenge.result === 'correct' ? '+'+state.teamChallenge.reward+' gold' : state.teamChallenge.result === 'timeout' ? 'Time expired' : 'Incorrect'}</div><p class="small-note">Answer: ${escapeHtml(currentTeamPuzzle(state)?.answer || '')}. ${state.teamChallenge.reward ? 'The pot grows.' : 'The pot is unchanged.'}</p></div>` : ''}
+    ${state.teamChallenge?.result ? `<div class="panel" role="status"><div class="panel-title">Team Challenge — ${state.teamChallenge.result === 'correct' ? '+'+state.teamChallenge.reward+' gold' : state.teamChallenge.result === 'timeout' ? 'Time expired' : 'Incorrect'}</div><p class="small-note">Answer: <strong>${escapeHtml(completedPuzzle?.answer || '')}</strong>. ${state.teamChallenge.reward ? 'The pot grows.' : 'The pot is unchanged.'}</p>${completedPuzzle?.explanation ? `<p class="challenge-solution">${escapeHtml(completedPuzzle.explanation)}</p>` : ''}</div>` : ''}
     <div class="player-list">
       ${state.players.map((p) => `
         <div class="player-row ${p.alive ? '' : 'eliminated'}">
@@ -1237,7 +1238,7 @@ UI.helpContent = function helpContent() {
     <div class="rule-row">${iconUse(ICONS.vote, 'icon')}<span>Every living player votes to banish a suspect.</span></div>
     <p>Play a series of several games back to back and points carry across every game — set how many on the setup screen. Setup also lets you choose whether Deceivers learn each other's identities at the reveal, or play completely in the dark from one another.</p>
     <div class="panel-title" style="margin-top:4px;">Optional Team Challenges</div>
-    <p>Enable them in setup for a shared 45-second puzzle every other round before the Final Circle. One answer earns 3 gold if correct; wrong or late answers leave the pot unchanged. Premium adds more puzzles, including Double or Nothing for 6 gold.</p>
+    <p>Enable them in setup for a shared 45–60-second case file every other round before the Final Circle. One answer earns 3 gold if correct; the solution is revealed afterwards. Wrong or late answers leave the pot unchanged. Premium adds harder puzzles, including Double or Nothing for 6 gold.</p>
     <div class="panel-title" style="margin-top:4px;">Premium Extras</div>
     <p>Verify the host purchase in setup (no voice credits needed). A single Plunder card can secretly attempt to bank 20% of the pot after all draws; detection has a 25% chance and returns all gold without banishment. Successful stolen gold is revealed and credited at game end, even if the thief was eliminated. Robin Hood reverses cumulative scores once between games.</p>
     <p>Pass the phone honestly and don't peek — the ceremony depends on trust.</p>`;
@@ -1300,24 +1301,29 @@ UI.showToast = function showToast(message) {
 };
 
 
-/* Shared challenge replaces the public round board for at most 45 seconds. */
+/* Shared challenge replaces the public round board for at most 60 seconds. */
 UI.renderTeamChallenge = function(s, now) {
   const c=s.teamChallenge, q=currentTeamPuzzle(s);
   if (!q) return;
-  const memorising=!!q.memory && now<c.started+TEAM_MEMORY_MS;
-  const title=q.kind==='double'?'Double or Nothing':'Team Challenge';
+  const memorising=!!q.memory && now<teamMemoryDeadline(s,q);
+  const kinds={riddle:'Word Riddle',cryptic:'Cryptic Clue',code:'Codebreaking',number:'The Numbers',logic:'Deduction',observation:'Examine the Evidence',memory:'Memory Seal',lateral:'Lateral Thinking',double:'Double or Nothing'};
+  const title=q.title || (q.kind==='double'?'Double or Nothing':'Team Challenge');
+  const seconds=Math.max(0,Math.ceil((c.deadline-now)/1000));
+  const memorySeconds=q.memoryMs ? q.memoryMs/1000 : TEAM_MEMORY_MS/1000;
   screen('main').innerHTML=`
     ${privacyBadge('public')}
-    <div class="screen-title-row">${title}</div>
-    <div class="screen-subtitle">Everyone may solve this together. One shared answer.</div>
-    <div class="prize-pot-panel"><div><div class="prize-pot-value" id="team-time">${Math.max(0,Math.ceil((c.deadline-now)/1000))}</div><div class="prize-pot-label">Seconds Remaining</div></div></div>
-    <div class="panel" style="margin-top:12px">
-      <div class="panel-title">Win ${q.kind==='double'?6:3} gold for the pot</div>
-      <p class="reveal-body">${memorising?'Memorise this seal. It disappears in five seconds.':escapeHtml(q.question)}</p>
-      ${memorising?`<p class="screen-title-row" style="letter-spacing:0.15em;text-align:center;">${escapeHtml(q.memory)}</p>`:
-        c.choices.map((a,i)=>`<button type="button" class="btn btn-ghost btn-block" style="margin-top:10px;" data-action="team-answer" data-index="${i}">${escapeHtml(a)}</button>`).join('')}
+    <div class="screen-subtitle challenge-category">Team Challenge · ${kinds[q.kind] || 'Case File'}</div>
+    <div class="screen-title-row challenge-title">${escapeHtml(title)}</div>
+    <div class="challenge-clock">
+      <div><div class="prize-pot-value" id="team-time" aria-label="Seconds remaining">${seconds}</div><div class="prize-pot-label">Seconds</div></div>
+      <div><div class="prize-pot-value">+${q.kind==='double'?6:3}</div><div class="prize-pot-label">Gold if correct</div></div>
     </div>
-    <p class="small-note">Wrong answer or timeout? The game continues and the existing gold stays safe.</p>`;
+    <div class="panel challenge-case">
+      <p class="challenge-question">${memorising?`Memorise the seal for ${memorySeconds} seconds. The question appears afterwards.`:escapeHtml(q.question)}</p>
+      ${memorising?`<div class="challenge-seal" aria-label="Memory seal, read left to right">${q.memory.split(/\s+/).map(token=>`<span>${escapeHtml(token)}</span>`).join('')}</div>`:
+        `<div class="challenge-choices">${c.choices.map((a,i)=>`<button type="button" class="btn btn-ghost btn-block challenge-choice" data-action="team-answer" data-index="${i}">${escapeHtml(a)}</button>`).join('')}</div>`}
+    </div>
+    <p class="small-note challenge-note">Solve together. One shared answer. Existing gold is safe if you miss.</p>`;
 };
 UI.renderPlunderNotice = function(s) {
   const theft=s.plunderResolved;

@@ -1289,3 +1289,20 @@ body {
 .narrator-original { margin-top:12px; width:100%; min-height:44px; }
 .narrator-select:focus-visible,.narrator-hear:focus-visible { outline:3px solid #fff0d0; outline-offset:3px; }
 @media(max-width:350px) { .narrator-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+
+/* Team Challenge case files — legible questions, one obvious shared answer,
+   and a compact dual clock/reward so evidence stays above the phone fold. */
+.challenge-category { color: var(--gold-300); margin: 5px 0 0; font-size: 13px; letter-spacing: .5px; text-align:center; }
+.challenge-title { margin-top: 3px; margin-bottom: 10px; }
+.challenge-clock { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; text-align: center; padding: 9px 5px; border-block: 1px solid rgba(245,190,22,.55); background: rgba(0,0,0,.7); }
+.challenge-clock .prize-pot-value { font-size: 29px; line-height: 1.15; }
+.challenge-clock > div + div { border-left: 1px solid rgba(245,190,22,.35); }
+.challenge-case { margin-top: 12px; }
+.challenge-question { white-space: pre-line; font-size: 17px; line-height: 1.45; color: var(--ink); margin: 0 0 13px; overflow-wrap: anywhere; }
+.challenge-choices { display: grid; gap: 8px; }
+.challenge-choice { min-height: 46px; text-transform: none; font-family: var(--font-body, system-ui, sans-serif); font-size: 16px; font-weight: 700; letter-spacing: .15px; padding: 10px 12px; overflow-wrap: anywhere; }
+.challenge-seal { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; padding: 10px 0; }
+.challenge-seal span { display: grid; place-items: center; min-width: 32px; min-height: 42px; border: 1px solid rgba(245,190,22,.65); background: var(--field-bg); color: var(--gold-500); font-family: monospace; font-weight: 700; font-size: clamp(17px, 5vw, 23px); padding: 4px; }
+.challenge-note { margin-top: 10px; }
+.challenge-solution { font-size: 15px; color: var(--ink); line-height: 1.45; margin: 6px 0 0; }

@@ -60,12 +60,13 @@ test('bots can privately queue only on their active draw, without a new phase',(
   assert.equal(run("queuePlunder(state,state.players[0].id)"),true);
   assert.equal(run("state.phase"),'draw');
 });
-test('challenge bank has 43 unique IDs and one distinct answer with four unique options',()=>{
+test('challenge bank has 60 unique case files, four distinct options and explanations',()=>{
   const run=game();
-  assert.equal(run('TEAM_CHALLENGES.length'),43);
-  assert.equal(run('new Set(TEAM_CHALLENGES.map(q=>q.id)).size'),43);
+  assert.equal(run('TEAM_CHALLENGES.length'),60);
+  assert.equal(run('new Set(TEAM_CHALLENGES.map(q=>q.id)).size'),60);
   assert.equal(run('TEAM_CHALLENGES.every(q=>q.choices.length===4 && new Set(q.choices).size===4 && q.choices.filter(x=>x===q.answer).length===1)'),true);
-  assert.equal(run('TEAM_CHALLENGES.filter(q=>!q.premium).length'),14);
+  assert.equal(run('TEAM_CHALLENGES.filter(q=>!q.premium).length'),24);
+  assert.equal(run('TEAM_CHALLENGES.every(q=>q.explanation && q.durationMs>=45000 && q.durationMs<=60000)'),true);
 });
 test('challenge cadence public, optional, between rounds and never final-circle or private phase',()=>{
   const run=game({challenges:true});
@@ -84,11 +85,11 @@ test('correct answer pays once; incorrect, invalid and expired answers preserve 
   const run=game({challenges:true});
   run("state.phase=PHASES.MAIN;state.round=2;state.prizePot=5;prepareTeamChallenge(state,0)");
   assert.equal(run("resolveTeamChallenge(state,'injected answer',6000)"),false);
-  assert.equal(run("resolveTeamChallenge(state,currentTeamPuzzle(state).answer,6000)"),true);
+  assert.equal(run("resolveTeamChallenge(state,currentTeamPuzzle(state).answer,8000)"),true);
   assert.equal(run("state.prizePot"),8);
-  assert.equal(run("resolveTeamChallenge(state,currentTeamPuzzle(state).answer,6001)"),false);
+  assert.equal(run("resolveTeamChallenge(state,currentTeamPuzzle(state).answer,8001)"),false);
   run("advanceRound(state);advanceRound(state);prepareTeamChallenge(state,0)");
-  assert.equal(run("resolveTeamChallenge(state,currentTeamPuzzle(state).choices.find(a=>a!==currentTeamPuzzle(state).answer),6000)"),true);
+  assert.equal(run("resolveTeamChallenge(state,currentTeamPuzzle(state).choices.find(a=>a!==currentTeamPuzzle(state).answer),8000)"),true);
   assert.equal(run("state.prizePot"),8);
   run("advanceRound(state);advanceRound(state);prepareTeamChallenge(state,0);resolveTeamChallenge(state,currentTeamPuzzle(state).answer,45000)");
   assert.equal(run("state.prizePot"),8);
@@ -96,21 +97,21 @@ test('correct answer pays once; incorrect, invalid and expired answers preserve 
 });
 test('memory question cannot be answered early; save and resume preserves deadline and choice order',()=>{
   const run=game({challenges:true});
-  run("state.phase=PHASES.MAIN;state.round=2;state.challengeSeen=TEAM_CHALLENGES.filter(q=>q.id!=='tc-7').map(q=>q.id);prepareTeamChallenge(state,1000)");
-  assert.equal(run("resolveTeamChallenge(state,currentTeamPuzzle(state).answer,5999)"),false);
+  run("state.phase=PHASES.MAIN;state.round=2;state.challengeSeen=TEAM_CHALLENGES.filter(q=>q.id!=='tc2-19').map(q=>q.id);prepareTeamChallenge(state,1000)");
+  assert.equal(run("resolveTeamChallenge(state,currentTeamPuzzle(state).answer,7999)"),false);
   run("state=JSON.parse(JSON.stringify(state))");
   assert.equal(run("state.teamChallenge.deadline"),46000);
-  assert.equal(run("resolveTeamChallenge(state,currentTeamPuzzle(state).answer,6000)"),true);
+  assert.equal(run("resolveTeamChallenge(state,currentTeamPuzzle(state).answer,8000)"),true);
   assert.equal(run("state.teamChallenge.reward"),3);
 });
 test('Premium library and Double or Nothing require a verified pass and never repeat across games',()=>{
   const run=game({challenges:true,verified:true});
   run("state.phase=PHASES.MAIN;state.round=2;state.challengeSeen=TEAM_CHALLENGES.filter(q=>q.kind!=='double').map(q=>q.id);prepareTeamChallenge(state,0)");
   assert.equal(run("currentTeamPuzzle(state).kind"),'double');
-  run("resolveTeamChallenge(state,currentTeamPuzzle(state).answer,6000)");
+  run("resolveTeamChallenge(state,currentTeamPuzzle(state).answer,8000)");
   assert.equal(run("state.prizePot"),6);
   run("startNextGameInSeries(state);state.phase=PHASES.MAIN;state.round=2;prepareTeamChallenge(state,0)");
-  assert.equal(run("state.challengeSeen.length"),42);
+  assert.equal(run("state.challengeSeen.length"),58);
   assert.equal(run("state.teamChallenge.reward"),0);
   const free=game({challenges:true});
   run("state.phase=PHASES.MAIN");
@@ -133,7 +134,7 @@ test('60 complete bot series with optional challenges, plunder, and Robin Hood p
           switch(s.phase){
             case PHASES.REVEAL:confirmRevealCurrent(s);break;
             case PHASES.MAIN:
-              if(prepareTeamChallenge(s,100)){resolveTeamChallenge(s,currentTeamPuzzle(s).answer,6100);challenges++;}
+              if(prepareTeamChallenge(s,100)){resolveTeamChallenge(s,currentTeamPuzzle(s).answer,8100);challenges++;}
               if(!s.currentFateCard)startRound(s);
               if(s.finalCircleActive)beginFinalCircleDecision(s);
               else if(shouldTriggerRecruitment(s))beginRecruitment(s);
@@ -203,7 +204,28 @@ test('UI markup renders challenge, private action, and only caught public disclo
   assert.ok(!elements.has('screen-night'));
   run("state.plunderResolved.caught=true;UI.renderPlunderNotice(state)");
   assert.match(elements.get('screen-night').innerHTML,/Plunder exposed/);
-  run("state.phase=PHASES.MAIN;state.round=2;state.currentFateCard=null;prepareTeamChallenge(state,0);UI.renderTeamChallenge(state,6000)");
+  run("state.phase=PHASES.MAIN;state.round=2;state.currentFateCard=null;prepareTeamChallenge(state,0);UI.renderTeamChallenge(state,8000)");
   assert.equal((elements.get('screen-main').innerHTML.match(/data-action="team-answer"/g)||[]).length,4);
   assert.doesNotMatch(elements.get('screen-main').innerHTML,/data-action="begin-draw"/);
+});
+
+test('legacy saved challenges resolve the same answer and study window without entering the new bank',()=>{
+  const run=game({challenges:true});
+  run("state.phase=PHASES.MAIN;state.round=2;state.teamChallenge={id:'tc-7',round:2,started:1000,deadline:46000,choices:['R','M','T','K'],result:null,reward:0};");
+  assert.equal(run("currentTeamPuzzle(state).answer"),'R');
+  assert.equal(run("resolveTeamChallenge(state,'R',5999)"),false);
+  assert.equal(run("resolveTeamChallenge(state,'R',6000)"),true);
+  assert.equal(run("state.teamChallenge.reward"),3);
+  run("advanceRound(state);advanceRound(state);prepareTeamChallenge(state,9000)");
+  assert.match(run("currentTeamPuzzle(state).id"),/^tc2-/);
+});
+test('new case files vary by category and never repeat while another category remains',()=>{
+  const run=game({challenges:true,verified:true});
+  run("state.phase=PHASES.MAIN;state.round=2;");
+  const results=JSON.parse(run(`JSON.stringify((()=>{
+    const seen=[];for(let i=0;i<20;i++){prepareTeamChallenge(state,0);const q=currentTeamPuzzle(state);seen.push([q.id,q.kind]);resolveTeamChallenge(state,q.answer,8000);advanceRound(state);advanceRound(state);}
+    return seen;
+  })())`));
+  assert.equal(new Set(results.map(r=>r[0])).size,20);
+  assert.ok(results.every((r,i)=>i===0||r[1]!==results[i-1][1]));
 });

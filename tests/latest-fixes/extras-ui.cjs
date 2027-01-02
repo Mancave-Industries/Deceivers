@@ -70,7 +70,7 @@ const pass='c0be83d0-13c4-48b3-a0db-585372672046';
     await check('public challenge replaces draw controls, one shared answer and reward return to round',async()=>{
       await page.evaluate(()=>{
         state.phase=PHASES.MAIN;state.round=2;state.currentFateCard=null;state.finalCircleActive=false;
-        state.teamChallenge=null;state.challengeSeen=TEAM_CHALLENGES.filter(q=>q.id!=='tc-2').map(q=>q.id);
+        state.teamChallenge=null;state.challengeSeen=TEAM_CHALLENGES.filter(q=>q.id!=='tc2-10').map(q=>q.id);
         render();
       });
       assert.equal(await page.locator('.screen.active [data-action="begin-draw"]').count(),0);
@@ -78,13 +78,15 @@ const pass='c0be83d0-13c4-48b3-a0db-585372672046';
       const idx=await page.evaluate(()=>state.teamChallenge.choices.indexOf(currentTeamPuzzle(state).answer));
       await page.locator('.screen.active [data-action="team-answer"][data-index="'+idx+'"]').click();
       await page.getByText('Team Challenge — +3 gold').waitFor();
+      await page.locator('.challenge-solution').waitFor();
+      assert.match(await page.locator('.challenge-solution').innerText(),/Silver 6, copper 12 and gold 11/);
       assert.equal(await page.evaluate(()=>state.prizePot),28);
       assert.equal(await page.locator('.screen.active [data-action="team-answer"]').count(),0);
     });
     await check('deadline expires after reload and restores ordinary play without adding gold',async()=>{
       await page.evaluate(()=>{
         advanceRound(state);advanceRound(state);
-        state.finalCircleActive=false;state.challengeSeen=TEAM_CHALLENGES.filter(q=>q.id!=='tc-3').map(q=>q.id);
+        state.finalCircleActive=false;state.challengeSeen=TEAM_CHALLENGES.filter(q=>q.id!=='tc2-7').map(q=>q.id);
         prepareTeamChallenge(state,Date.now()-46000);persist();
       });
       await page.reload();await click('continue-game');
