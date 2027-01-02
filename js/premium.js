@@ -18,6 +18,9 @@ const Premium = (() => {
     code=pass.code;
     try {localStorage.setItem(storage,code);}catch{}
     refresh();
+    // Restoring or claiming a pass while setup is open must immediately
+    // expose gameplay activation, even if the host closes the modal.
+    if (state.phase===PHASES.SETUP) render();
   }
   function refresh(){
     const el=document.querySelector('[data-action="premium"]');

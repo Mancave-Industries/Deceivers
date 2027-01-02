@@ -97,3 +97,22 @@ test('Plunder is advertised as Premium and enabled only after verification',asyn
   assert.match(modal,/Premium only.*verifying your purchase/);
   assert.ok(!p.gameplayVerified({}));
 });
+test('restoring an exhausted pass in setup immediately reveals gameplay activation',async()=>{
+  let renders=0;
+  const code='c0be83d0-13c4-48b3-a0db-585372672046';
+  const s={phase:'setup',settings:{narratorHost:'cate'}};
+  const p=vm.runInNewContext(fs.readFileSync('js/premium.js','utf8')+';Premium',{
+    UI:{showModal(){}},state:s,PHASES:{SETUP:'setup'},NarratorHosts:{find:()=>({label:'Cate'})},
+    document:{getElementById:()=>({value:code,classList:{contains:()=>false}}),querySelector:()=>null},
+    localStorage:{getItem:()=>'',setItem(){}},AbortSignal,escapeHtml:x=>x,
+    render:()=>{renders++},fetch:async()=>Response.json({code,used:120})
+  });
+  assert.equal(p.gameplayEntry(s),'');
+  await p.actions['premium-restore']();
+  assert.equal(renders,1);
+  assert.match(p.gameplayEntry(s),/Enable Premium gameplay/);
+  const btn={disabled:false,textContent:'',isConnected:true};
+  await p.actions['premium-enable-gameplay'](btn);
+  assert.equal(p.gameplayVerified(s),true);
+  assert.equal(renders,2);
+});
