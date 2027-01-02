@@ -118,3 +118,28 @@ test('Robin Hood uses seat order for ties and blocks equal, final and in-game sc
   assert.equal(run("s.seriesGame=1;s.phase='draw';playRobinHood(s,true)"),false);
   assert.equal(run("s.phase='results';playRobinHood(s,true);s.rosterNames.map(n=>s.seriesScores[n]).join()"),'2,7,10,10');
 });
+
+test('new games and legacy saves default to Victor, explicit narrator choices persist', () => {
+  const { run } = loadEngine();
+  run(`var storage = new Map(); var localStorage = {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key,value),
+    removeItem: key => storage.delete(key)
+  }; var saved = createInitialState();`);
+  assert.equal(run('saved.settings.narratorHost'), 'victor');
+  run(`saved.settings.narratorHost = 'original'; delete saved.settings.narratorExplicit;
+    saved.round = 4; saved.prizePot = 27; saved.players = [{role:"deceiver"}]; saveState(saved);`);
+  assert.equal(run('loadState().settings.narratorHost'), 'victor');
+  assert.equal(run('loadState().round'), 4);
+  assert.equal(run('loadState().prizePot'), 27);
+  assert.equal(run('loadState().players[0].role'), 'deceiver');
+  assert.equal(run('createInitialState().settings.narratorHost'), 'victor');
+  run("rememberNarratorChoice(saved, 'cate'); saveState(saved);");
+  assert.equal(run('createInitialState().settings.narratorHost'), 'cate');
+  assert.equal(run('loadState().settings.narratorHost'), 'cate');
+  run("rememberNarratorChoice(saved, 'original'); saveState(saved);");
+  assert.equal(run('createInitialState().settings.narratorHost'), 'original');
+  assert.equal(run('loadState().settings.narratorHost'), 'original');
+  run("rememberNarratorChoice(saved, 'unknown'); saveState(saved);");
+  assert.equal(run('createInitialState().settings.narratorHost'), 'victor');
+});

@@ -5,6 +5,37 @@
    ========================================================================== */
 
 const STATE_VERSION = 2;
+const DEFAULT_NARRATOR_HOST = 'victor';
+const NARRATOR_PREFERENCE_KEY = 'deceivers_narrator_v2';
+const CAST_NARRATOR_HOSTS = new Set(['victor', 'lily', 'timothy', 'cate', 'kay', 'penelope']);
+
+// Old saves assigned 'original' even when the player never chose it.
+// Only a deliberate selection of the legacy recording should retain it.
+function normalizeNarratorSettings(settings) {
+  const host = settings?.narratorHost;
+  const explicit = settings?.narratorExplicit === true;
+  if (CAST_NARRATOR_HOSTS.has(host) || (host === 'original' && explicit)) {
+    return { narratorHost: host, narratorExplicit: explicit };
+  }
+  return { narratorHost: DEFAULT_NARRATOR_HOST, narratorExplicit: false };
+}
+
+function readNarratorPreference() {
+  try {
+    const preference = localStorage.getItem(NARRATOR_PREFERENCE_KEY);
+    if (preference) return normalizeNarratorSettings(JSON.parse(preference));
+    const saved = JSON.parse(localStorage.getItem(CONFIG.storageKey) || 'null');
+    if (saved?.version === STATE_VERSION) return normalizeNarratorSettings(saved.settings);
+  } catch (e) { /* storage unavailable or corrupt */ }
+  return normalizeNarratorSettings(null);
+}
+
+function rememberNarratorChoice(state, host) {
+  const preference = normalizeNarratorSettings({ narratorHost: host, narratorExplicit: true });
+  Object.assign(state.settings, preference);
+  try { localStorage.setItem(NARRATOR_PREFERENCE_KEY, JSON.stringify(preference)); }
+  catch (e) { /* the choice remains valid in memory */ }
+}
 
 function shuffle(array) {
   const a = array.slice();
@@ -88,7 +119,7 @@ function createInitialState() {
     // once at Setup via startNewSeries, not reset per game.
     // audio: 'off' | 'partial' (essential announcements only) | 'full'
     // (every narration line). Defaults to 'full'.
-    settings: { audio: 'full', music: false, deceiverKnowledge: 'known', narratorHost: 'original', teamChallenges: false },
+    settings: { audio: 'full', music: false, deceiverKnowledge: 'known', ...readNarratorPreference(), teamChallenges: false },
   };
 }
 
@@ -127,6 +158,8 @@ function loadState() {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || parsed.version !== STATE_VERSION) return null;
+    parsed.settings = { audio: 'full', music: false, deceiverKnowledge: 'known', teamChallenges: false,
+      ...parsed.settings, ...normalizeNarratorSettings(parsed.settings) };
     return parsed;
   } catch (e) {
     return null;

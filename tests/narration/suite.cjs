@@ -214,6 +214,7 @@ async function main() {
     const r = await page.evaluate(async () => {
       const ev = []; Sound._onEvent((t, d) => ev.push({ t, d, at: performance.now() }));
       Sound.setEnabled(true);
+      Sound.setNarratorHost('original');
       // 'intro2' isn't in the essential set the default Partial level
       // allows -- this test drives Sound directly (not through the UI,
       // which is where a real Settings choice would set this), so it

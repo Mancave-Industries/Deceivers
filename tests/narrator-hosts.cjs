@@ -213,3 +213,14 @@ test('watchdog stops a source with no ended event before the next clip begins',a
  assert.deepEqual(r.events.filter(e=>e.type==='clip-start'||e.type==='clip-end').map(e=>e.type),
    ['clip-start','clip-end','clip-start','clip-end']);
 });
+
+test('default and unknown hosts play Victor; legacy audio requires explicit selection', async()=>{
+ const r=runtime();r.Sound._setRandom(()=>0);
+ assert.equal(r.Sound.getAudioStatus().host,'victor');
+ await speak(r,['intro1']);
+ r.Sound.setNarratorHost('invalid');await speak(r,['handoff']);
+ assert.ok(r.events.filter(e=>e.type==='clip-start').every(e=>e.key.startsWith('host:victor:')));
+ r.Sound.setNarratorHost('original');await speak(r,['intro1']);
+ assert.equal(r.Sound.getAudioStatus().host,'original');
+ assert.ok(r.requests.some(url=>url.includes('/narration/')));
+});

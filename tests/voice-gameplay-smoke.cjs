@@ -37,6 +37,14 @@ async function run() {
   page.on('pageerror', e => errors.push(e.message));
   try {
     await page.goto('http://127.0.0.1:' + server.address().port + '/');
+    assert.equal(await page.evaluate(() => state.settings.narratorHost), 'victor');
+    assert.equal(await page.evaluate(() => Sound.getAudioStatus().host), 'victor');
+    await page.click('[data-action="title-open-settings"]');
+    await page.click('[data-action="test-game-narration"]');
+    await page.waitForFunction(() => document.getElementById('game-narration-status')?.textContent.includes('Playback started'), null, {timeout:20000});
+    console.log('PASS: new session defaults to Victor and starts his real prerecorded audio');
+    await page.evaluate(() => Sound.stopNarration());
+    await page.click('[data-close-modal]');
     await page.evaluate(() => {
       window.__voiceEvents = [];
       Sound._onEvent((type, detail) => window.__voiceEvents.push({type, detail}));
@@ -53,6 +61,13 @@ async function run() {
     console.log('PASS: Test narration button starts audible game clip and reports playback');
     await page.evaluate(() => Sound.stopNarration());
     await page.click('[data-close-modal]');
+    await page.reload();
+    assert.equal(await page.evaluate(() => state.settings.narratorHost), 'timothy');
+    await page.evaluate(() => {
+      window.__voiceEvents = [];
+      Sound._onEvent((type, detail) => window.__voiceEvents.push({type, detail}));
+    });
+    console.log('PASS: narrator selection survives page reload');
     await page.click('.screen.active [data-action="new-game"]');
     const inputs = page.locator('.screen.active .name-input');
     for (let i=0; i<await inputs.count(); i++) await inputs.nth(i).fill('Player' + (i+1));

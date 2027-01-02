@@ -185,7 +185,7 @@ UI.renderTitle = function renderTitle(hasSaved) {
 
 /* ---------- 2. Setup ---------- */
 
-UI.renderSetup = function renderSetup(names, seriesLength, isComputer, deceiverKnowledge, narratorHost = 'original') {
+UI.renderSetup = function renderSetup(names, seriesLength, isComputer, deceiverKnowledge, narratorHost = 'victor') {
   const allValid = validSetupNames(names);
   const deceivers = deceiverCountForPlayers(names.length);
   const computerCount = isComputer.filter(Boolean).length;
@@ -233,7 +233,7 @@ UI.renderSetup = function renderSetup(names, seriesLength, isComputer, deceiverK
     </div>
     <div class="panel" style="margin-top:10px;">
       <div class="panel-title">Your Narrator</div>
-      <p class="small-note">Selected: ${narratorHost === 'original' ? 'Original Mancaveman' : (NarratorHosts.find(narratorHost)?.label || 'Original Mancaveman')}</p>
+      <p class="small-note">Selected: ${narratorHost === 'original' ? 'Original Mancaveman' : (NarratorHosts.find(narratorHost)?.label || 'Victor')}</p>
       <button type="button" class="btn btn-ghost btn-block" data-action="open-narrator-settings">Choose narrator &amp; test audio</button>
       ${Premium.entry()}
       ${Premium.gameplayEntry(state)}
@@ -1233,7 +1233,7 @@ UI.helpContent = function helpContent() {
 
 UI.settingsContent = function settingsContent(state) {
   const audio = state.settings.audio || 'full';
-  const hostId = state.settings.narratorHost || 'original';
+  const hostId = state.settings.narratorHost || 'victor';
   return `
     <div class="panel" style="margin-top:0;">
       <div class="panel-title">Narration & Sound</div>
@@ -1248,7 +1248,6 @@ UI.settingsContent = function settingsContent(state) {
     <section class="panel narrator-panel"  aria-labelledby="narrator-heading">
       <h2 class="panel-title" id="narrator-heading">Choose Your Narrator</h2>
       <p class="small-note">One voice throughout the game. Tap Hear to preview; your choice is saved.</p>
-      <button type="button" class="seat-mode-btn narrator-original ${hostId === 'original' ? 'active' : ''}" data-action="choose-narrator" data-host="original" aria-pressed="${hostId === 'original'}">Original Mancaveman</button>
       <div class="narrator-grid">
       ${NarratorHosts.hosts.map(h => `<div class="narrator-card">
         <button type="button" class="narrator-select ${hostId === h.id ? 'selected' : ''}" data-action="choose-narrator" data-host="${h.id}" aria-label="Choose ${h.label}" aria-pressed="${hostId === h.id}">
@@ -1258,6 +1257,7 @@ UI.settingsContent = function settingsContent(state) {
         <button type="button" class="narrator-hear" data-action="preview-narrator" data-host="${h.id}" aria-label="Hear ${h.label}'s voice">▶ Hear ${h.label}</button>
       </div>`).join('')}
       </div>
+      <button type="button" class="seat-mode-btn narrator-original ${hostId === 'original' ? 'active' : ''}" data-action="choose-narrator" data-host="original" aria-pressed="${hostId === 'original'}">Original Mancaveman (legacy)</button>
       <button type="button" class="narrator-hear" data-action="stop-narrator-preview">■ Stop preview</button>
       <p class="small-note" id="narrator-preview-status" role="status" aria-live="polite"></p>
       <button type="button" class="btn btn-ghost btn-block" data-action="test-game-narration" style="margin-top:8px;">▶ Test in-game narration</button>

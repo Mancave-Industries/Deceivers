@@ -267,9 +267,11 @@ const Sound = (() => {
     }
   }
 
-  let narratorHost = 'original';
+  const defaultNarratorHost = typeof NarratorHosts !== 'undefined' ? 'victor' : 'original';
+  let narratorHost = defaultNarratorHost;
   function setNarratorHost(id) {
-    const next = typeof NarratorHosts !== 'undefined' && NarratorHosts.find(id) ? id : 'original';
+    const next = id === 'original' || (typeof NarratorHosts !== 'undefined' && NarratorHosts.find(id))
+      ? id : defaultNarratorHost;
     if (next !== narratorHost) {
       stopNarration();
       narratorHost = next;

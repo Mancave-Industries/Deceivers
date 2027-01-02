@@ -677,7 +677,7 @@ const actions = {
       gameEpoch++;
       state = saved;
       uiStage.drawTapped=state.phase===PHASES.DRAW && !!currentQueuePlayer(state)?.drawnThisRound && !!state.lastDrawResult;
-      Sound.setNarratorHost(state.settings.narratorHost || 'original');
+      Sound.setNarratorHost(state.settings.narratorHost || DEFAULT_NARRATOR_HOST);
       resetNarrationTracking();
       applyAudioSettings(state.settings.audio);
       Sound.preloadNarration();
@@ -755,7 +755,7 @@ const actions = {
     const host = NarratorHosts.find(btn.dataset.host);
     if (!host && btn.dataset.host !== 'original') return;
     NarratorHosts.stopPreview();
-    state.settings.narratorHost = host ? host.id : 'original';
+    rememberNarratorChoice(state, host ? host.id : 'original');
     Sound.setNarratorHost(state.settings.narratorHost);
     // Choosing a host opts into full spoken narration, even if a saved
     // game had the old Partial or Off mode. The user may mute it again.
@@ -764,7 +764,16 @@ const actions = {
       applyAudioSettings('full');
       document.getElementById('soundBtn').classList.remove('muted');
     }
-    persist();
+    if (state.phase === PHASES.TITLE) {
+      // Changing voice at the title must not overwrite an in-progress game.
+      const saved = loadState();
+      if (saved) {
+        Object.assign(saved.settings, normalizeNarratorSettings(state.settings), { audio: 'full' });
+        saveState(saved);
+      }
+    } else if (state.phase !== PHASES.SETUP) {
+      persist();
+    }
     UI.showModal('Narrator & Sound', UI.settingsContent(state));
     if (state.phase === PHASES.SETUP) {
       UI.renderSetup(setupNames, seriesLength, setupIsComputer, setupDeceiverKnowledge, state.settings.narratorHost);
