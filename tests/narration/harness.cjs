@@ -99,6 +99,9 @@ async function runGame(browser, port, cfg) {
   }, cfg.seed);
   await page.goto(`http://127.0.0.1:${port}/index.html`);
   await page.evaluate((audioSeed) => {
+    // This historical pool/codec suite targets the legacy AAC library.
+    rememberNarratorChoice(state, 'original');
+    Sound.setNarratorHost('original');
     window.__ev = [];
     window.__t0 = performance.now();
     let a = audioSeed;

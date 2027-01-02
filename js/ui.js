@@ -130,14 +130,26 @@ function passPrompt({ icon, name, instruction, action, btnLabel, btnClass, artwo
 
 /* ---------- Header ---------- */
 
-UI.updateHeader = function updateHeader(state) {
+UI.updateHeader = function updateHeader(state, publicNight = false) {
   const roundLabel = document.getElementById('roundLabel');
   const phaseLabel = document.getElementById('phaseLabel');
   // The Title screen's approved artwork bakes its own menu/sound/help
   // icons into the image (see UI.renderTitle), so the real header is
   // collapsed to just its safe-area reservation there -- same icons,
   // same taps, just the printed ones instead of a second visible row.
-  document.querySelector('.app-header').classList.toggle('app-header--bare', state.phase === PHASES.TITLE);
+  const header = document.querySelector('.app-header');
+  header.classList.toggle('app-header--bare', state.phase === PHASES.TITLE);
+  // All queued seats get identical public header treatment, even in secret
+  // phases. No role, card, task or decision is ever used to choose the name.
+  const privateTurn = !publicNight && [PHASES.REVEAL, PHASES.DRAW, PHASES.HAND,
+    PHASES.MURDER, PHASES.VOTE, PHASES.RECRUIT, PHASES.RECRUIT_RESPONSE,
+    PHASES.FINAL_CIRCLE_DECISION, PHASES.FINAL_BANISHMENT].includes(state.phase);
+  const playerName = privateTurn ? currentQueuePlayer(state)?.name : null;
+  const wordmark = header.querySelector('.app-header-wordmark');
+  wordmark.textContent = playerName || 'The Deceivers';
+  wordmark.classList.toggle('app-header-wordmark--player', !!playerName);
+  wordmark.classList.toggle('app-header-wordmark--long', !!playerName && playerName.length > 12);
+  wordmark.setAttribute('aria-hidden', playerName ? 'false' : 'true');
   if (state.phase === PHASES.TITLE || state.phase === PHASES.SETUP) {
     // The big .app-header-wordmark above already says "The Deceivers" --
     // repeating it here in the small label would just say it twice in
@@ -185,21 +197,22 @@ UI.renderTitle = function renderTitle(hasSaved) {
 
 /* ---------- 2. Setup ---------- */
 
-UI.renderSetup = function renderSetup(names, seriesLength, isComputer, deceiverKnowledge, narratorHost = 'original') {
-  const allValid = names.every((n) => n.trim().length > 0);
+UI.renderSetup = function renderSetup(names, seriesLength, isComputer, deceiverKnowledge, narratorHost = 'victor') {
+  const roster = resolveSetupRoster(names, isComputer);
   const deceivers = deceiverCountForPlayers(names.length);
   const computerCount = isComputer.filter(Boolean).length;
   screen('setup').innerHTML = `
     <div class="screen-title-row">Gather the Circle</div>
-    <div class="screen-subtitle">Enter each player's name. One shared phone, ${CONFIG.minPlayers}–${CONFIG.maxPlayers} players. Mark a seat Computer to have it play itself with simple random logic.</div>
+    <div class="screen-subtitle">Enter a name for each player, or leave it blank to use the suggested name. One shared phone, ${CONFIG.minPlayers}–${CONFIG.maxPlayers} players. Mark a seat Computer to have it play itself with simple random logic.</div>
     <div class="setup-list">
       ${names.map((n, i) => `
         <div class="setup-player-block">
           <div class="setup-row">
             <span class="seat-index">${String(i + 1).padStart(2, '0')}</span>
-            <input class="name-input" type="text" data-index="${i}" maxlength="18" placeholder="Player ${i + 1} name" value="${escapeHtml(n)}" autocomplete="off">
+            <input class="name-input" type="text" data-index="${i}" maxlength="18" placeholder="${escapeHtml(roster.names[i])}" aria-label="Player ${i + 1} name" value="${escapeHtml(n)}" autocomplete="off">
             ${names.length > CONFIG.minPlayers ? `<button class="remove-player-btn" data-action="remove-player" data-index="${i}" aria-label="Remove player">&times;</button>` : ''}
           </div>
+          <p class="setup-name-error" id="setup-name-error-${i}" hidden>Use a different name for this player.</p>
           <div class="seat-mode-row">
             <button type="button" class="seat-mode-btn ${!isComputer[i] ? 'active' : ''}" data-action="set-seat-mode" data-index="${i}" data-mode="human">${iconUse(ICONS.person, 'icon-sm')} Human</button>
             <button type="button" class="seat-mode-btn ${isComputer[i] ? 'active' : ''}" data-action="set-seat-mode" data-index="${i}" data-mode="computer">${iconUse(ICONS.settings, 'icon-sm')} Computer</button>
@@ -233,11 +246,45 @@ UI.renderSetup = function renderSetup(names, seriesLength, isComputer, deceiverK
     </div>
     <div class="panel" style="margin-top:10px;">
       <div class="panel-title">Your Narrator</div>
-      <p class="small-note">Selected: ${narratorHost === 'original' ? 'Original Mancaveman' : (NarratorHosts.find(narratorHost)?.label || 'Original Mancaveman')}</p>
+      <p class="small-note">Selected: ${narratorHost === 'original' ? 'Original Mancaveman' : (NarratorHosts.find(narratorHost)?.label || 'Victor')}</p>
       <button type="button" class="btn btn-ghost btn-block" data-action="open-narrator-settings">Choose narrator &amp; test audio</button>
+      ${Premium.entry()}
+      ${Premium.gameplayEntry(state)}
+    </div>
+    <div class="panel" style="margin-top:10px;">
+      <div class="panel-title">Team Challenges</div>
+      <button type="button" class="btn btn-ghost btn-block" aria-pressed="${state.settings.teamChallenges === true}" data-action="toggle-team-challenges">Team challenges: ${state.settings.teamChallenges === true ? 'On' : 'Off'}</button>
+      <p class="small-note">Optional 45–60-second case files: crack codes, solve mysteries and test your memory together. Premium adds harder puzzles and Double or Nothing.</p>
     </div>
     <div class="spacer"></div>
-    <button class="btn btn-primary btn-block" data-action="start-game" ${allValid ? '' : 'disabled'}>Seal The Roles &amp; Begin</button>`;
+    <p id="setup-start-status" class="setup-start-status" role="status" aria-live="polite"></p>
+    <button class="btn btn-primary btn-block" data-action="start-game" aria-describedby="setup-start-status">Seal The Roles &amp; Begin</button>`;
+  UI.updateSetupValidation(names, isComputer);
+};
+
+UI.updateSetupValidation = function updateSetupValidation(names, isComputer) {
+  const roster = resolveSetupRoster(names, isComputer);
+  const duplicates = new Set(roster.duplicateIndices);
+  const status = document.getElementById('setup-start-status');
+  if(status) {
+    status.classList.toggle('has-error', duplicates.size > 0);
+    status.textContent = duplicates.size
+      ? 'Players ' + roster.duplicateIndices.map(i => i + 1).join(', ') + ' have duplicate names. Tap Begin to edit them.'
+      : roster.emptyCount
+        ? 'Blank names use the suggested Player or Computer names when you begin.'
+        : 'All players ready. Seal the roles to start.';
+  }
+  for(const field of document.querySelectorAll('#screen-setup .name-input')) {
+    const i = Number(field.dataset.index);
+    if(i < 0 || i >= names.length) continue;
+    const invalid = duplicates.has(i);
+    field.setAttribute('aria-invalid', String(invalid));
+    if(invalid) field.setAttribute('aria-describedby', 'setup-name-error-' + i);
+    else field.removeAttribute('aria-describedby');
+    if(!names[i].trim()) field.placeholder = roster.names[i];
+    const hint = document.getElementById('setup-name-error-' + i);
+    if(hint) hint.hidden = !invalid;
+  }
 };
 
 /* ---------- Computer seat auto-turn ----------
@@ -290,6 +337,7 @@ UI.renderReveal = function renderReveal(state, tapped) {
 UI.renderMain = function renderMain(state) {
   const living = livingPlayers(state);
   const seriesNote = state.seriesLength > 1 ? `Game ${state.seriesGame} of ${state.seriesLength} — ` : '';
+  const completedPuzzle = state.teamChallenge?.result ? currentTeamPuzzle(state) : null;
   screen('main').innerHTML = `
     ${privacyBadge('public')}
     <div class="screen-title-row">${state.finalCircleActive ? 'The Final Circle' : `Round ${state.round}`}</div>
@@ -299,6 +347,7 @@ UI.renderMain = function renderMain(state) {
       <div><div class="prize-pot-value">${state.prizePot}</div><div class="prize-pot-label">Prize Pot</div></div>
       ${iconUse(ICONS.coin, 'icon icon-lg')}
     </div>
+    ${state.teamChallenge?.result ? `<div class="panel" role="status"><div class="panel-title">Team Challenge — ${state.teamChallenge.result === 'correct' ? '+'+state.teamChallenge.reward+' gold' : state.teamChallenge.result === 'timeout' ? 'Time expired' : 'Incorrect'}</div><p class="small-note">Answer: <strong>${escapeHtml(completedPuzzle?.answer || '')}</strong>. ${state.teamChallenge.reward ? 'The pot grows.' : 'The pot is unchanged.'}</p>${completedPuzzle?.explanation ? `<p class="challenge-solution">${escapeHtml(completedPuzzle.explanation)}</p>` : ''}</div>` : ''}
     <div class="player-list">
       ${state.players.map((p) => `
         <div class="player-row ${p.alive ? '' : 'eliminated'}">
@@ -399,6 +448,9 @@ UI.renderHand = function renderHand(state) {
           ${cardStatic(def.symbol)}
           <span class="hand-card-name">${def.name}</span>
           <span class="hand-card-desc">${def.description}</span>
+          ${cardId===PLUNDER_DEF.id ? (canQueuePlunder(state,player.id) ?
+            '<button type="button" class="btn btn-ghost btn-block" data-action="queue-plunder">Secretly attempt Plunder</button>' :
+            '<p class="small-note">Attempt committed or card spent.</p>') : ''}
         </div>`;
       }).join('')}
     </div>
@@ -460,10 +512,10 @@ UI.renderDiscuss = function renderDiscuss(state, announced, secondsLeft) {
       ${livingPlayerList(state)}
       <p class="small-note">Voting begins automatically when the clock runs out.</p>
       <button class="btn btn-ghost btn-sm" data-action="begin-vote-now" style="margin-top:4px;">Everyone's Ready — Skip Ahead</button>
-      <a href="${CONFIG.spotifyPlaylistUrl}" target="_blank" rel="noopener noreferrer" style="display:block; margin-top:10px; border-radius:10px; overflow:hidden; line-height:0;">
+      <a href="${CONFIG.spotifyPlaylistUrl}" data-action="open-playlist" target="_blank" rel="noopener noreferrer" style="display:block; margin-top:10px; border-radius:10px; overflow:hidden; line-height:0;">
         <img src="assets/brand/listen-on-spotify.jpg" alt="Listen to our Deceitful playlist on Spotify" style="width:100%; height:auto; display:block;">
       </a>
-      <p class="small-note" style="margin-top:6px;">Play it through a connected speaker, not the phone, for the full effect.</p>
+      <p class="small-note" style="margin-top:6px;">Playlist mode mixes narration with your music. Keep the music low enough to hear the narrator.</p>
     </div>`;
 };
 
@@ -942,6 +994,7 @@ UI.renderResults = function renderResults(state) {
       ${iconUse(ICONS.coin, 'icon icon-lg')}
     </div>
     <p class="small-note" style="margin-top:10px;">${payoutLine}</p>
+    ${payout.plunderAward ? `<div class="panel"><div class="panel-title">Plunder revealed</div><p>${escapeHtml(payout.plunderAward.name)} secretly banked ${payout.plunderAward.amount} gold. This is included in the series score.</p></div>` : ''}
     ${livingPlayers(state).length === 2 ? '<button class="btn btn-ghost btn-block" data-action="replay-winner-reveal">Replay The Final Two Reveal</button>' : ''}
     <button class="btn btn-ghost btn-block" style="margin-top:14px;" data-action="share-result">Share My Result</button>
     <div class="panel-title" style="margin-top:16px;">Every Role Revealed</div>
@@ -965,6 +1018,7 @@ UI.renderResults = function renderResults(state) {
             <strong style="color:var(--gold-300);">${score}</strong>
           </div>`).join('')}
       </div>` : ''}
+    ${seriesActive ? Premium.seriesButton(state) : ''}
     ${isLastGame ? `
     <a href="${CONFIG.tiktokAdUrl}" target="_blank" rel="noopener noreferrer" style="display:block; margin-top:16px; border-radius:10px; overflow:hidden; line-height:0;">
       <img src="assets/brand/watch-our-ad.jpg" alt="Watch our ad on TikTok" style="width:100%; height:auto; display:block;">
@@ -1141,6 +1195,8 @@ UI.showInterstitial = function showInterstitial(key, onComplete, hold) {
     return;
   }
   const isVideo = /\.mp4(\?|$)/.test(src);
+  const skipIntro = document.getElementById('skipIntro');
+  if(skipIntro) skipIntro.classList.toggle('hidden', typeof hold !== 'function');
 
   let done = false;
   const finish = () => {
@@ -1158,6 +1214,7 @@ UI.showInterstitial = function showInterstitial(key, onComplete, hold) {
     // is actually still speaking.
     Sound.stopNarration();
     overlay.classList.add('hidden');
+    if(skipIntro) skipIntro.classList.add('hidden');
     if (onComplete) onComplete();
   };
   overlay.addEventListener('click', finish, { once: true });
@@ -1183,7 +1240,8 @@ UI.showInterstitial = function showInterstitial(key, onComplete, hold) {
       const tryFinish = () => { if (minElapsed && released) finish(); };
       interstitialDismissTimer = setTimeout(() => { minElapsed = true; tryFinish(); }, INTERSTITIAL_DURATION_MS);
       setTimeout(finish, INTERSTITIAL_HOLD_MAX_MS);
-      hold(() => { released = true; tryFinish(); });
+      try { hold(() => { released = true; tryFinish(); }); }
+      catch { released = true; tryFinish(); }
     } else {
       interstitialDismissTimer = setTimeout(finish, INTERSTITIAL_DURATION_MS);
     }
@@ -1211,12 +1269,16 @@ UI.helpContent = function helpContent() {
     <div class="rule-row">${iconUse(ICONS.skull, 'icon')}<span>On a Murder round, the Deceivers pick a victim in secret.</span></div>
     <div class="rule-row">${iconUse(ICONS.vote, 'icon')}<span>Every living player votes to banish a suspect.</span></div>
     <p>Play a series of several games back to back and points carry across every game — set how many on the setup screen. Setup also lets you choose whether Deceivers learn each other's identities at the reveal, or play completely in the dark from one another.</p>
+    <div class="panel-title" style="margin-top:4px;">Optional Team Challenges</div>
+    <p>Enable them in setup for a shared 45–60-second case file every other round before the Final Circle. One answer earns 3 gold if correct; the solution is revealed afterwards. Wrong or late answers leave the pot unchanged. Premium adds harder puzzles, including Double or Nothing for 6 gold.</p>
+    <div class="panel-title" style="margin-top:4px;">Premium Extras</div>
+    <p>Verify the host purchase in setup (no voice credits needed). A single Plunder card can secretly attempt to bank 20% of the pot after all draws; detection has a 25% chance and returns all gold without banishment. Successful stolen gold is revealed and credited at game end, even if the thief was eliminated. Robin Hood reverses cumulative scores once between games.</p>
     <p>Pass the phone honestly and don't peek — the ceremony depends on trust.</p>`;
 };
 
 UI.settingsContent = function settingsContent(state) {
   const audio = state.settings.audio || 'full';
-  const hostId = state.settings.narratorHost || 'original';
+  const hostId = state.settings.narratorHost || 'victor';
   return `
     <div class="panel" style="margin-top:0;">
       <div class="panel-title">Narration & Sound</div>
@@ -1227,11 +1289,12 @@ UI.settingsContent = function settingsContent(state) {
       <p class="small-note" style="text-align:left; margin-top:8px;">${audio === 'off'
         ? 'Audio is muted. Narrators and sound effects will not play.'
         : 'Narration is on, including public game instructions and every pass-the-phone prompt.'}</p>
+      <button type="button" class="btn btn-ghost btn-block" data-action="toggle-playlist-mix" aria-pressed="${Sound.getAudioStatus().externalMusicMix}">Playlist mixing: ${Sound.getAudioStatus().externalMusicMix ? 'On' : 'Off'}</button>
+      <p class="small-note" style="text-align:left; margin-top:6px;">Switch on when playing music on this phone. Opening our Spotify playlist turns it on automatically.</p>
     </div>
-    <section class="panel narrator-panel" aria-labelledby="narrator-heading">
+    <section class="panel narrator-panel"  aria-labelledby="narrator-heading">
       <h2 class="panel-title" id="narrator-heading">Choose Your Narrator</h2>
       <p class="small-note">One voice throughout the game. Tap Hear to preview; your choice is saved.</p>
-      <button type="button" class="seat-mode-btn narrator-original ${hostId === 'original' ? 'active' : ''}" data-action="choose-narrator" data-host="original" aria-pressed="${hostId === 'original'}">Original Mancaveman</button>
       <div class="narrator-grid">
       ${NarratorHosts.hosts.map(h => `<div class="narrator-card">
         <button type="button" class="narrator-select ${hostId === h.id ? 'selected' : ''}" data-action="choose-narrator" data-host="${h.id}" aria-label="Choose ${h.label}" aria-pressed="${hostId === h.id}">
@@ -1241,6 +1304,7 @@ UI.settingsContent = function settingsContent(state) {
         <button type="button" class="narrator-hear" data-action="preview-narrator" data-host="${h.id}" aria-label="Hear ${h.label}'s voice">▶ Hear ${h.label}</button>
       </div>`).join('')}
       </div>
+      <button type="button" class="seat-mode-btn narrator-original ${hostId === 'original' ? 'active' : ''}" data-action="choose-narrator" data-host="original" aria-pressed="${hostId === 'original'}">Original Mancaveman (legacy)</button>
       <button type="button" class="narrator-hear" data-action="stop-narrator-preview">■ Stop preview</button>
       <p class="small-note" id="narrator-preview-status" role="status" aria-live="polite"></p>
       <button type="button" class="btn btn-ghost btn-block" data-action="test-game-narration" style="margin-top:8px;">▶ Test in-game narration</button>
@@ -1266,4 +1330,37 @@ UI.showToast = function showToast(message) {
   void el.offsetWidth;
   el.style.animation = '';
   setTimeout(() => el.classList.add('hidden'), 2200);
+};
+
+
+/* Shared challenge replaces the public round board for at most 60 seconds. */
+UI.renderTeamChallenge = function(s, now) {
+  const c=s.teamChallenge, q=currentTeamPuzzle(s);
+  if (!q) return;
+  const memorising=!!q.memory && now<teamMemoryDeadline(s,q);
+  const kinds={riddle:'Word Riddle',cryptic:'Cryptic Clue',code:'Codebreaking',number:'The Numbers',logic:'Deduction',observation:'Examine the Evidence',memory:'Memory Seal',lateral:'Lateral Thinking',double:'Double or Nothing'};
+  const title=q.title || (q.kind==='double'?'Double or Nothing':'Team Challenge');
+  const seconds=Math.max(0,Math.ceil((c.deadline-now)/1000));
+  const memorySeconds=q.memoryMs ? q.memoryMs/1000 : TEAM_MEMORY_MS/1000;
+  screen('main').innerHTML=`
+    ${privacyBadge('public')}
+    <div class="screen-subtitle challenge-category">Team Challenge · ${kinds[q.kind] || 'Case File'}</div>
+    <div class="screen-title-row challenge-title">${escapeHtml(title)}</div>
+    <div class="challenge-clock">
+      <div><div class="prize-pot-value" id="team-time" aria-label="Seconds remaining">${seconds}</div><div class="prize-pot-label">Seconds</div></div>
+      <div><div class="prize-pot-value">+${q.kind==='double'?6:3}</div><div class="prize-pot-label">Gold if correct</div></div>
+    </div>
+    <div class="panel challenge-case">
+      <p class="challenge-question">${memorising?`Memorise the seal for ${memorySeconds} seconds. The question appears afterwards.`:escapeHtml(q.question)}</p>
+      ${memorising?`<div class="challenge-seal" aria-label="Memory seal, read left to right">${q.memory.split(/\s+/).map(token=>`<span>${escapeHtml(token)}</span>`).join('')}</div>`:
+        `<div class="challenge-choices">${c.choices.map((a,i)=>`<button type="button" class="btn btn-ghost btn-block challenge-choice" data-action="team-answer" data-index="${i}">${escapeHtml(a)}</button>`).join('')}</div>`}
+    </div>
+    <p class="small-note challenge-note">Solve together. One shared answer. Existing gold is safe if you miss.</p>`;
+};
+UI.renderPlunderNotice = function(s) {
+  const theft=s.plunderResolved;
+  if(!theft?.caught || theft.round!==s.round || ![PHASES.NIGHT,PHASES.DISCUSS,PHASES.ELIMINATION].includes(s.phase))return;
+  const thief=findPlayer(s,theft.playerId);
+  if(!thief)return;
+  screen(s.phase).insertAdjacentHTML('afterbegin',`<div class="panel" role="status"><div class="panel-title">Plunder exposed</div><p><strong>${escapeHtml(thief.name)}</strong> tried to steal ${theft.amount} gold. The gold remains in the pot. No banishment.</p></div>`);
 };

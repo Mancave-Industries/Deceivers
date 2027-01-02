@@ -141,7 +141,13 @@ const FINAL_BANISHMENT_DEF = {
   effect: 'final-vote', description: 'A Final Circle vote. Whoever it names is banished without revealing their allegiance.',
 };
 
-const ALL_CARD_DEFS = [...FORTUNE_DECK_DEF, ...FATE_DECK_DEF, FINAL_BANISHMENT_DEF];
+// Separate from the normal deck to preserve the free draw distribution.
+const PLUNDER_DEF = {
+  id:'plunder-the-pot', name:'Plunder the Pot', deck:'fortune', type:'action',
+  symbol:'card-plunder', frame:CARD_FRAMES.action, icon:ICONS.coin,
+  description:'Secretly attempt to steal 20% of the pot after everyone has drawn. One chance in four of being caught. If caught, you keep nothing and the circle is told. Otherwise your stolen gold is banked for the end of the game.'
+};
+const ALL_CARD_DEFS = [...FORTUNE_DECK_DEF, ...FATE_DECK_DEF, FINAL_BANISHMENT_DEF, PLUNDER_DEF];
 
 function cardDefById(id) {
   return ALL_CARD_DEFS.find((c) => c.id === id) || null;

@@ -84,6 +84,51 @@ let setupNames = Array(CONFIG.minPlayers).fill('');
 let setupIsComputer = Array(CONFIG.minPlayers).fill(false);
 let seriesLength = 1;
 let setupDeceiverKnowledge = 'known';
+let challengeTimer = null;
+let challengeAnnounced = null;
+
+// Read the actual input values before any setup action. iOS autofill,
+// dictation and composition can update a field without a normal input event.
+function syncSetupNamesFromInputs() {
+  if(state.phase !== PHASES.SETUP) return;
+  for(const field of document.querySelectorAll('#screen-setup .name-input')) {
+    const i = Number(field.dataset.index);
+    if(Number.isInteger(i) && i >= 0 && i < setupNames.length) setupNames[i] = field.value;
+  }
+}
+
+function renderTeamChallenge() {
+  const c=state.teamChallenge, q=currentTeamPuzzle(state);
+  if (!c || !q || c.result!==null) return false;
+  const now=Date.now();
+  if (now>=c.deadline) {
+    resolveTeamChallenge(state,null,now);
+    persist();
+    Sound.play('tie');
+    Sound.narrate(['challengeOutcome']);
+    return false;
+  }
+  UI.renderTeamChallenge(state,now);
+  if(challengeAnnounced!==c) {
+    challengeAnnounced=c;
+    Sound.narrate(['gather']);
+  }
+  // Update just the clock unless the memory reveal window has ended.
+  const snapshot=state, memorising=!!q.memory && now<teamMemoryDeadline(state,q);
+  challengeTimer=setInterval(()=>{
+    if(state!==snapshot || state.phase!==PHASES.MAIN || state.teamChallenge!==c || c.result!==null) {
+      clearInterval(challengeTimer);challengeTimer=null;return;
+    }
+    const tick=Date.now();
+    if(tick>=c.deadline) {
+      resolveTeamChallenge(state,null,tick);persist();Sound.stopNarration();Sound.play('tie');render();Sound.narrate(['challengeOutcome']);return;
+    }
+    if(memorising && tick>=teamMemoryDeadline(snapshot,q)) {render();return;}
+    const label=document.getElementById('team-time');
+    if(label) label.textContent=Math.max(0,Math.ceil((c.deadline-tick)/1000));
+  },200);
+  return true;
+}
 
 /* Computer seats never wait for a tap: this pauses briefly, then resolves
    their turn with the same bot logic no matter which seat holds the secret
@@ -125,8 +170,8 @@ function autoAdvanceComputerTurns() {
    that screen-state), so repeat renders of the same still-current screen
    never repeat it.
 
-   Hand-offs are always the generic "next player" lines (05-08), in every
-   queue — no player name is ever spoken; names stay on screen. Nothing
+   Public handovers use the standard lines unless the selected narrator
+   has prepared clips for the current human seat. Nothing
    chosen here depends on anyone's secret role. */
 let lastAnnouncedTurn = null;
 let nightAnnounced = false;
@@ -216,6 +261,11 @@ function collectPhaseNarration() {
 /* The hand-off line for a human queue turn (computer turns never reach
    this — autoAdvanceComputerTurns returns early for those). Keyed on
    phase+player so a repeat render of the same turn doesn't repeat it. */
+// All private phases (including Draw, which masks Recruit) must use
+// exactly the same anonymous handoff regardless of roles or choices.
+function personalHandoffPhase(phase) {
+  return [PHASES.REVEAL, PHASES.VOTE, PHASES.FINAL_BANISHMENT].includes(phase);
+}
 function collectHandoffNarration() {
   if (!QUEUE_PHASES.includes(state.phase)) {
     lastAnnouncedTurn = null;
@@ -339,6 +389,7 @@ function resolveComputerTurn() {
     case PHASES.DRAW: {
       const player = currentQueuePlayer(state);
       drawFortuneCard(state, player.id);
+      if (canQueuePlunder(state,player.id) && Math.random()<0.5) queuePlunder(state,player.id);
       const done = finishDrawForCurrent(state);
       if (done) {
         routeAfterDraw(state);
@@ -445,6 +496,7 @@ function showScreen(phaseName) {
 }
 
 function render() {
+  if(challengeTimer!==null){clearInterval(challengeTimer);challengeTimer=null;}
   if (state.phase !== PHASES.SETUP) NarratorHosts.stopPreview();
   if (state.phase !== lastRenderedPhase) {
     Sound.stopNarration();
@@ -471,7 +523,7 @@ function render() {
   // same "Begin The Night" tap. Shown before any computer turn can run.
   if (state.phase === PHASES.RECRUIT_RESPONSE && uiStage.recruitNight) {
     showScreen(PHASES.NIGHT);
-    UI.updateHeader(state);
+    UI.updateHeader(state, true);
     document.getElementById('phaseLabel').textContent = PHASE_LABELS[PHASES.NIGHT];
     const nightNarration = collectPhaseNarration();
     if (nightNarration.length) Sound.narrate(nightNarration);
@@ -488,7 +540,13 @@ function render() {
     return;
   }
   const narration = phaseNarration.concat(collectHandoffNarration());
-  if (narration.length) Sound.narrate(narration);
+  if (narration.length) {
+    // Only the public queue seat. Never pass a role, choice or target.
+    const handoff = narration.includes('handoff');
+    const name = handoff && personalHandoffPhase(state.phase) && currentQueuePlayer(state)?.name;
+    const prepared = name && Premium.has(state.settings.narratorHost,name);
+    Sound.narrate(narration, null, { publicName: prepared ? name : null });
+  }
 
   switch (state.phase) {
     case PHASES.TITLE:
@@ -501,6 +559,8 @@ function render() {
       UI.renderReveal(state, uiStage.revealTapped);
       break;
     case PHASES.MAIN:
+      if(prepareTeamChallenge(state))persist();
+      if(renderTeamChallenge())break;
       if (!state.currentFateCard) startRound(state);
       UI.renderMain(state);
       break;
@@ -541,6 +601,7 @@ function render() {
     default:
       break;
   }
+  UI.renderPlunderNotice(state);
 }
 
 function persist() {
@@ -570,6 +631,21 @@ function buildShareResultText(state) {
 /* ---------- Action handlers ---------- */
 
 const actions = {
+  ...Premium.actions,
+  'toggle-team-challenges':()=>{
+    if(state.phase!==PHASES.SETUP)return;
+    state.settings.teamChallenges=state.settings.teamChallenges!==true;
+    render();
+  },
+  'team-answer':btn=>{
+    if(resolveTeamChallenge(state,state.teamChallenge?.choices[Number(btn.dataset.index)])){
+      Sound.stopNarration();Sound.play(state.teamChallenge.reward ? 'gold' : 'tie');persist();render();Sound.narrate(['challengeOutcome']);
+    }
+  },
+  'queue-plunder':()=>{
+    const p=currentQueuePlayer(state);
+    if(p && queuePlunder(state,p.id)){persist();render();}
+  },
   'replay-winner-reveal': () => {
     if (state.phase !== PHASES.RESULTS || livingPlayers(state).length !== 2) return;
     const resultState = state;
@@ -605,9 +681,12 @@ const actions = {
     if (saved) {
       gameEpoch++;
       state = saved;
+      uiStage.drawTapped=state.phase===PHASES.DRAW && !!currentQueuePlayer(state)?.drawnThisRound && !!state.lastDrawResult;
+      Sound.setNarratorHost(state.settings.narratorHost || DEFAULT_NARRATOR_HOST);
       resetNarrationTracking();
       applyAudioSettings(state.settings.audio);
       Sound.preloadNarration();
+      Premium.restoreCached(state.settings.narratorHost, state.players);
       Sound.setMusicEnabled(false);
       document.getElementById('soundBtn').classList.toggle('muted', state.settings.audio === 'off');
       if (state.phase === PHASES.DISCUSS) { startDiscussTimer(); }
@@ -673,6 +752,17 @@ const actions = {
     persist();
     UI.showModal('Settings', UI.settingsContent(state));
   },
+  'open-playlist': () => {
+    // Let the real Spotify link open normally. Configure the OS audio
+    // session before leaving Safari; no Spotify API or media downloads.
+    Sound.setExternalMusicMix(true);
+    Sound.stopNarration();
+  },
+  'toggle-playlist-mix': () => {
+    Sound.setExternalMusicMix(!Sound.getAudioStatus().externalMusicMix);
+    if (state.settings.audio !== 'off') Sound.recoverAudio();
+    UI.showModal('Narrator & Sound', UI.settingsContent(state));
+  },
   'open-narrator-settings': () => {
     Sound.play('modalOpen');
     UI.showModal('Narrator & Sound', UI.settingsContent(state));
@@ -681,7 +771,7 @@ const actions = {
     const host = NarratorHosts.find(btn.dataset.host);
     if (!host && btn.dataset.host !== 'original') return;
     NarratorHosts.stopPreview();
-    state.settings.narratorHost = host ? host.id : 'original';
+    rememberNarratorChoice(state, host ? host.id : 'original');
     Sound.setNarratorHost(state.settings.narratorHost);
     // Choosing a host opts into full spoken narration, even if a saved
     // game had the old Partial or Off mode. The user may mute it again.
@@ -690,13 +780,23 @@ const actions = {
       applyAudioSettings('full');
       document.getElementById('soundBtn').classList.remove('muted');
     }
-    persist();
+    if (state.phase === PHASES.TITLE) {
+      // Changing voice at the title must not overwrite an in-progress game.
+      const saved = loadState();
+      if (saved) {
+        Object.assign(saved.settings, normalizeNarratorSettings(state.settings), { audio: 'full' });
+        saveState(saved);
+      }
+    } else if (state.phase !== PHASES.SETUP) {
+      persist();
+    }
     UI.showModal('Narrator & Sound', UI.settingsContent(state));
     if (state.phase === PHASES.SETUP) {
       UI.renderSetup(setupNames, seriesLength, setupIsComputer, setupDeceiverKnowledge, state.settings.narratorHost);
     }
   },
   'preview-narrator': (btn) => {
+    Sound.stopNarration();
     NarratorHosts.previewHost(btn.dataset.host, text => {
       const status = document.getElementById('narrator-preview-status');
       if (status) status.textContent = text;
@@ -768,9 +868,18 @@ const actions = {
   'start-game': () => {
     NarratorHosts.stopPreview();
     Sound.unlockAudio();
-    if (!setupNames.every((n) => n.trim().length > 0)) return;
+    syncSetupNamesFromInputs();
+    const roster = resolveSetupRoster(setupNames, setupIsComputer);
+    if (roster.duplicateIndices.length) {
+      UI.updateSetupValidation(setupNames, setupIsComputer);
+      const field = document.querySelector('#screen-setup .name-input[data-index="' + roster.duplicateIndices[0] + '"]');
+      if(field) { field.scrollIntoView({block:'center',behavior:'smooth'}); field.focus({preventScroll:true}); }
+      return;
+    }
+    setupNames = roster.names;
     Sound.play('gather');
-    startNewSeries(state, setupNames, seriesLength, setupIsComputer, setupDeceiverKnowledge);
+    startNewSeries(state, setupNames, seriesLength, setupIsComputer, setupDeceiverKnowledge,
+      {verified:Premium.gameplayVerified(state),challenges:state.settings.teamChallenges===true});
     Analytics.gameStarted();
     resetNarrationTracking();
     Sound.preloadNarration();
@@ -793,6 +902,7 @@ const actions = {
     render();
   },
   'begin-draw': () => {
+    if(state.phase!==PHASES.MAIN || (state.teamChallenge && state.teamChallenge.result===null))return;
     // Looks identical regardless of which branch fires — see engine.js's
     // "Recruit or Die" section and startRound's comment for why nothing
     // here or on screen hints that this round is anything but ordinary.
@@ -814,6 +924,7 @@ const actions = {
     render();
   },
   'begin-final-circle': () => {
+    if(state.phase!==PHASES.MAIN || (state.teamChallenge && state.teamChallenge.result===null))return;
     Sound.play('tap');
     const nextPhase = beginFinalCircleDecision(state);
     uiStage.finalCircleTapped = false;
@@ -848,6 +959,7 @@ const actions = {
   'confirm-draw': () => {
     Sound.play('tap');
     state.phase = PHASES.HAND;
+    persist();
     render();
   },
   'continue-from-hand': () => {
@@ -1259,6 +1371,7 @@ const actions = {
 /* ---------- Global event delegation ---------- */
 
 document.addEventListener('click', (e) => {
+  syncSetupNamesFromInputs();
   const modalClose = e.target.closest('[data-close-modal]');
   if (modalClose) {
     Sound.play('modalClose');
@@ -1269,18 +1382,22 @@ document.addEventListener('click', (e) => {
   if (!btn) return;
   const action = actions[btn.dataset.action];
   if (action) {
-    Sound.unlockAudio(); // Resume iPhone AudioContext inside the user gesture.
+    // Muting must not start an audio context or an unlock buffer.
+    const muting = (btn.dataset.action === 'title-toggle-sound' && state.settings.audio !== 'off') ||
+      (btn.dataset.action === 'set-audio-level' && btn.dataset.mode === 'off');
+    if (!muting && btn.dataset.action !== 'open-playlist' && btn.dataset.action !== 'toggle-playlist-mix') Sound.unlockAudio();
+    if (btn.dataset.action.startsWith('tap-')) Sound.dismissHandoff();
     action(btn);
   }
 });
 
-document.addEventListener('input', (e) => {
-  if (!e.target.classList.contains('name-input')) return;
-  const i = Number(e.target.dataset.index);
-  setupNames[i] = e.target.value;
-  const startBtn = document.querySelector('[data-action="start-game"]');
-  if (startBtn) startBtn.disabled = !setupNames.every((n) => n.trim().length > 0);
-});
+function onSetupNameChange(e) {
+  if(state.phase !== PHASES.SETUP || !e.target.classList.contains('name-input')) return;
+  syncSetupNamesFromInputs();
+  UI.updateSetupValidation(setupNames, setupIsComputer);
+}
+document.addEventListener('input', onSetupNameChange);
+document.addEventListener('change', onSetupNameChange);
 
 document.getElementById('menuBtn').addEventListener('click', () => {
   Sound.play('modalOpen');
@@ -1314,3 +1431,4 @@ document.getElementById('soundBtn').addEventListener('click', () => {
 
 document.getElementById('soundBtn').classList.toggle('muted', state.settings.audio === 'off');
 render();
+Premium.returned();

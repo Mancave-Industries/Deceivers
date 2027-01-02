@@ -21,7 +21,7 @@
      css/style.css or any js/*.js file, so returning
      players' phones are forced to re-fetch instead of silently running
      stale game logic. Harmless no-op on a brand new load either way. -->
-<link rel="stylesheet" href="css/style.css?v=20261106newportraits1">
+<link rel="stylesheet" href="css/style.css?v=20270102setupfix2">
 </head>
 <body>
 <div class="app" id="app">
@@ -317,6 +317,18 @@
       <text x="100" y="222" text-anchor="middle" font-family="Georgia, serif" font-size="16" letter-spacing="2" fill="#f8c730">FIVE GOLD</text>
       <text x="100" y="243" text-anchor="middle" font-family="Georgia, serif" font-size="8" letter-spacing="0.4" fill="#dc9c10">ADDS TO THE PRIZE POT</text>
   </symbol>
+  <symbol id="card-plunder" viewBox="0 0 200 280">
+      <rect x="4" y="4" width="192" height="272" rx="14" fill="#100704" stroke="#f8c730" stroke-width="3"/>
+      <rect x="13" y="13" width="174" height="254" rx="9" fill="none" stroke="#b1742b" stroke-width="1.5"/>
+      <g fill="none" stroke="#f8c730" stroke-width="3" stroke-linejoin="round">
+        <path d="M66 74 Q55 98 50 121 Q44 143 65 157 Q100 178 135 157 Q156 143 150 121 Q145 98 134 74 L113 89 L87 89 Z"/>
+        <path d="M66 74 L78 54 L100 70 L122 54 L134 74 M75 91 L125 91"/>
+        <circle cx="100" cy="128" r="20"/><path d="M100 115 L104 124 L114 124 L106 130 L109 140 L100 134 L91 140 L94 130 L86 124 L96 124 Z"/>
+      </g>
+      <text x="100" y="195" text-anchor="middle" font-family="Georgia, serif" font-size="26" fill="#f8c730">20%</text>
+      <text x="100" y="222" text-anchor="middle" font-family="Georgia, serif" font-size="18" letter-spacing="2" fill="#f8c730">PLUNDER</text>
+      <text x="100" y="243" text-anchor="middle" font-family="Georgia, serif" font-size="9" fill="#dc9c10">RISK THE POT IN SECRET</text>
+  </symbol>
   <symbol id="card-dagger" viewBox="0 0 200 280">
     <defs>
         <linearGradient id="dgBg" x1="0" y1="0" x2="1" y2="1">
@@ -598,6 +610,7 @@
   <div class="interstitial-overlay hidden" id="interstitialOverlay">
     <img id="interstitialImg" alt="" draggable="false">
     <video id="interstitialVideo" class="hidden" muted playsinline webkit-playsinline="true" disablepictureinpicture></video>
+    <button type="button" class="btn btn-primary intro-skip hidden" id="skipIntro">Skip intro &amp; start</button>
   </div>
 
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
@@ -607,15 +620,18 @@
   </div>
 </div>
 
-<script src="js/data.js?v=20261106newportraits1"></script>
-<script src="js/state.js?v=20261106newportraits1"></script>
-<script src="js/engine.js?v=20261106newportraits1"></script>
-<script src="js/narration.js?v=20261106newportraits1"></script>
-<script src="js/narrator-hosts.js?v=20261106newportraits1"></script>
-<script src="js/sound.js?v=20261106newportraits1"></script>
-<script src="js/analytics.js?v=20261106newportraits1"></script>
-<script src="js/ui.js?v=20261106newportraits1"></script>
-<script src="js/main.js?v=20261106newportraits1"></script>
+<script src="js/data.js?v=20270102extras1"></script>
+<script src="js/state.js?v=20270102castdefault"></script>
+<script src="js/challenges.js?v=20270102casefiles"></script>
+<script src="js/engine.js?v=20270102setupfix2"></script>
+<script src="js/narration.js?v=20270102audio3"></script>
+<script src="js/narrator-hosts.js?v=20270102audio3"></script>
+<script src="js/sound.js?v=20270102playtest2"></script>
+<script src="js/analytics.js?v=20270102extras1"></script>
+<script src="js/ui.js?v=20270102setupfix2"></script>
+<script src="js/premium.js?v=20270102playtest2"></script>
+<script src="js/main.js?v=20270102setupfix2"></script>
 <script src="/Gameshed/nav.js" defer></script>
 </body>
 </html>
+

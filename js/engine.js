@@ -11,6 +11,28 @@ function log(state, text) {
 
 /* ---------- Setup ---------- */
 
+// Resolve blank seats at start without overwriting a supplied name. Reserve
+// explicit names first, so generated names cannot collide with any seat.
+function resolveSetupRoster(names, isComputer = []) {
+  const clean = names.map(name => String(name ?? '').trim());
+  const key = name => name.normalize('NFC').toLocaleLowerCase();
+  const counts = new Map();
+  clean.forEach(name => {
+    if(name) counts.set(key(name), (counts.get(key(name)) || 0) + 1);
+  });
+  const duplicateIndices = clean.flatMap((name, i) => name && counts.get(key(name)) > 1 ? [i] : []);
+  const used = new Set(counts.keys());
+  const result = clean.map((name, i) => {
+    if(name) return name;
+    const base = (isComputer[i] ? 'Computer ' : 'Player ') + (i + 1);
+    let candidate = base, suffix = 2;
+    while(used.has(key(candidate))) candidate = base + ' (' + suffix++ + ')';
+    used.add(key(candidate));
+    return candidate;
+  });
+  return { names:result, duplicateIndices, emptyCount:clean.filter(name => !name).length };
+}
+
 function setupNewGame(state, playerNames, isComputerFlags) {
   const computerFlags = isComputerFlags || playerNames.map(() => false);
   state.players = playerNames.map((name, i) => createPlayer(`p${i + 1}_${Date.now()}_${i}`, name.trim(), computerFlags[i]));
@@ -51,8 +73,15 @@ function setupNewGame(state, playerNames, isComputerFlags) {
   state.initialDeceiverCount = deceiverCount;
 
   state.fortuneDeck = buildDeck(FORTUNE_DECK_DEF);
+  if (state.premiumGameplay === true) {
+    // At most one Plunder card per game; never enters a reshuffle.
+    state.fortuneDeck.splice(Math.floor(Math.random() * (state.fortuneDeck.length+1)),0,PLUNDER_DEF.id);
+  }
+  state.plunderRequest = null;
+  state.plunderResolved = null;
+  state.teamChallenge = null;
   state.fortuneDiscard = [];
-  state.fateDeck = keepBanishmentOffTop(buildDeck(FATE_DECK_DEF));
+  state.fateDeck = paceOpeningFates(buildFateDeck(state.players.length), state.players.length);
   state.fateDiscard = [];
   state.prizePot = 0;
   state.round = 1;
@@ -76,10 +105,14 @@ function setupNewGame(state, playerNames, isComputerFlags) {
 
 /* ---------- Series (several games back to back, points carried across) ---------- */
 
-function startNewSeries(state, playerNames, seriesLength, isComputerFlags, deceiverKnowledge) {
+function startNewSeries(state, playerNames, seriesLength, isComputerFlags, deceiverKnowledge, extras = {}) {
+  state.premiumGameplay = extras.verified === true;
+  state.teamChallenges = extras.challenges === true;
+  state.challengeSeen = [];
   state.seriesLength = Math.max(1, Math.min(20, seriesLength | 0));
   state.seriesGame = 1;
-  state.seriesScores = {};
+  state.seriesScores = Object.fromEntries(playerNames.map(name=>[name.trim(),0]));
+  state.robinHoodUsed = null;
   state.rosterNames = playerNames.map((n) => n.trim());
   state.rosterIsComputer = playerNames.map((_, i) => !!(isComputerFlags && isComputerFlags[i]));
   // A whole-series choice, not per-game — setupNewGame (called once per
@@ -159,6 +192,42 @@ function keepBanishmentOffTop(deck) {
   return deck;
 }
 
+// For 7+ seats, trade one Quiet Night for a Murder card. Keep all four
+// Banishment cards and the 12-card deck; small tables keep their original mix.
+function buildFateDeck(playerCount) {
+  const defs = playerCount >= 7 ? FATE_DECK_DEF.map(def => ({
+    ...def, count: def.count + (def.id === 'murder' ? 1 : def.id === 'quiet-night' ? -1 : 0)
+  })) : FATE_DECK_DEF;
+  return buildDeck(defs);
+}
+
+/* With four survivors triggering the Final Circle, an unrestricted
+   shuffle could produce just one Murder opportunity in an entire
+   seven-player game. Preserve the selected deck composition; start with Murder
+   and ensure at least two of the opening three decisive cards are
+   Murders. Quiet Nights and naturally occurring Murder streaks remain;
+   Banishments are still in the same deck. Shields, recruitment, hidden-
+   mode misses, and ties remain untouched. Smaller tables and subsequent
+   reshuffles keep their existing rules. */
+function paceOpeningFates(deck, playerCount) {
+  if (playerCount < 7) return keepBanishmentOffTop(deck);
+  const top = deck.length - 1;
+  const swap = (a, b) => { [deck[a], deck[b]] = [deck[b], deck[a]]; };
+  const firstMurder = deck.lastIndexOf('murder');
+  if (firstMurder < 0) return keepBanishmentOffTop(deck);
+  if (deck[top] !== 'murder') swap(top, firstMurder);
+  const decisive = [];
+  for (let i = top; i >= 0 && decisive.length < 3; i--) {
+    if (deck[i] === 'murder' || deck[i] === 'banishment') decisive.push(i);
+  }
+  if (decisive.length === 3 && decisive.filter(i => deck[i] === 'murder').length < 2) {
+    const target = decisive[Math.random() < 0.5 ? 1 : 2];
+    const nextMurder = deck.lastIndexOf('murder', decisive[2] - 1);
+    if (nextMurder >= 0 && nextMurder < decisive[2]) swap(target, nextMurder);
+  }
+  return deck;
+}
+
 function drawFateCard(state) {
   if (!state.fateDeck.length) {
     if (state.fateDiscard.length) {
@@ -166,7 +235,7 @@ function drawFateCard(state) {
       state.fateDiscard = [];
       log(state, 'The deck is spent and reshuffled.');
     } else {
-      state.fateDeck = keepBanishmentOffTop(buildDeck(FATE_DECK_DEF));
+      state.fateDeck = keepBanishmentOffTop(buildFateDeck(state.players.length));
     }
   }
   return state.fateDeck.pop();
@@ -262,6 +331,7 @@ function finishDrawForCurrent(state) {
    entered at all, so this never runs during the Final Circle. */
 
 function routeAfterDraw(state) {
+  resolvePlunder(state);
   const def = cardDefById(state.currentFateCard);
   if (def.effect === 'murder-night') {
     state.phase = PHASES.NIGHT;
@@ -911,6 +981,15 @@ function payoutPrizePot(state, winner) {
       pariahRecipients: pariahs.map((p) => p.name), allocations,
     };
   }
+  // Extra-feature games can introduce fractional gold, so distribute the
+  // full pot to the hundredth, with stable seat order for any remainder.
+  if ((state.premiumGameplay === true || state.teamChallenges === true) && survivors.length) {
+    const units=Math.round(pot*100), each=Math.floor(units/survivors.length), remainder=units%survivors.length;
+    const allocations=survivors.map((p,i)=>({playerId:p.id,name:p.name,role:p.role,amount:(each+(i<remainder?1:0))/100}));
+    allocations.forEach(p=>{state.seriesScores[p.name]=Math.round(((state.seriesScores[p.name]||0)+p.amount)*100)/100;});
+    state.prizePot=0;
+    return {winner,pot,share:each/100,recipients:survivors.map(p=>p.name),allocations};
+  }
   const share = survivors.length ? Math.floor(pot / survivors.length) : 0;
   survivors.forEach((p) => {
     state.seriesScores[p.name] = (state.seriesScores[p.name] || 0) + share;
@@ -922,11 +1001,23 @@ function payoutPrizePot(state, winner) {
 function finalizeGame(state, winner) {
   state.winner = winner;
   state.gamePayout = payoutPrizePot(state, winner);
+  // A successful theft is banked, even if the player is subsequently
+  // eliminated. Only reveal the individual credit with the final results.
+  const theft = state.plunderResolved;
+  if (theft && !theft.caught && theft.amount > 0 && !theft.credited) {
+    const thief = findPlayer(state,theft.playerId);
+    if (thief) {
+      state.seriesScores[thief.name] = Math.round(((state.seriesScores[thief.name] || 0)+theft.amount)*100)/100;
+      state.gamePayout.plunderAward = {name:thief.name, amount:theft.amount};
+      theft.credited=true;
+    }
+  }
   state.phase = PHASES.RESULTS;
   log(state, winner === ROLES.LOYAL.id ? 'Every Deceiver has fallen. The Loyal prevail.' : 'The Deceivers now rule the circle.');
 }
 
 function advanceRound(state) {
+  state.teamChallenge = null;
   state.round += 1;
   state.currentFateCard = null;
   state.phase = PHASES.MAIN;
@@ -1011,4 +1102,53 @@ function resolveFinalCircleDecision(state) {
    instant a bot gets a turn, without pretending to model actual strategy. */
 function botChooseFinalCircleDecision() {
   return Math.random() < 0.7 ? 'banish' : 'end';
+}
+
+
+// Reverse only cumulative points. Equal scores follow the original seating order.
+function robinHoodPreview(s) {
+  if (s.phase !== PHASES.RESULTS || s.seriesGame >= s.seriesLength || s.robinHoodUsed ||
+      !s.rosterNames || new Set(s.rosterNames).size !== s.rosterNames.length) return [];
+  const board = s.rosterNames.map(name => ({name, before:s.seriesScores[name]}));
+  if (!board.length || board.some(row => !Number.isFinite(row.before))) return [];
+  board.sort((a,b)=>b.before-a.before);
+  if (board[0].before === board[board.length-1].before) return [];
+  return board.map((row,i)=>({...row, after:board[board.length-1-i].before}));
+}
+function playRobinHood(s, verified) {
+  if (verified !== true) return false;
+  const rows = robinHoodPreview(s);
+  if (!rows.length) return false;
+  s.seriesScores = Object.fromEntries(rows.map(row=>[row.name,row.after]));
+  s.robinHoodUsed = s.seriesGame;
+  return true;
+}
+
+/* Plunder is a choice within the existing private hand screen. The actual
+   transfer and any caught announcement wait until the entire Draw queue
+   has finished. The card remains in the hand as a visibly ordinary card
+   count (spent privately), so a successful thief is not identified by a
+   public hand-count change. */
+function canQueuePlunder(s, playerId) {
+  const p=findPlayer(s,playerId);
+  return s.premiumGameplay === true && !s.plunderRequest && !s.plunderResolved &&
+    (s.phase===PHASES.HAND || (s.phase===PHASES.DRAW && p?.isComputer)) &&
+    p?.alive && currentQueuePlayer(s)?.id===playerId && p.hand.includes(PLUNDER_DEF.id);
+}
+function queuePlunder(s, playerId) {
+  if (!canQueuePlunder(s,playerId)) return false;
+  s.plunderRequest={playerId};
+  return true;
+}
+function resolvePlunder(s, rng = Math.random) {
+  if (s.premiumGameplay !== true || !s.plunderRequest || s.plunderResolved || s.pendingQueue.length) return false;
+  const p=findPlayer(s,s.plunderRequest.playerId);
+  if (!p?.alive || !p.hand.includes(PLUNDER_DEF.id)) return false;
+  const amount=Math.floor(Math.round(s.prizePot*100)/5)/100;
+  const caught=rng()<0.25;
+  s.plunderResolved={playerId:p.id,round:s.round,amount,caught};
+  s.plunderRequest=null;
+  if (!caught) s.prizePot=Math.round((s.prizePot-amount)*100)/100;
+  if (caught) log(s,p.name+' was caught attempting to plunder the pot. No gold was lost.');
+  return true;
 }
