@@ -40,6 +40,18 @@ async function run() {
     assert.equal(await page.evaluate(() => state.settings.narratorHost), 'victor');
     assert.equal(await page.evaluate(() => Sound.getAudioStatus().host), 'victor');
     await page.click('[data-action="title-open-settings"]');
+    await page.click('[data-action="toggle-playlist-mix"]');
+    assert.equal(await page.evaluate(() => Sound.getAudioStatus().externalMusicMix), true);
+    await page.click('[data-close-modal]');
+    await page.reload();
+    assert.equal(await page.evaluate(() => Sound.getAudioStatus().externalMusicMix), true);
+    await page.click('[data-action="title-open-settings"]');
+    await page.click('[data-action="toggle-playlist-mix"]');
+    await page.click('[data-close-modal]');
+    await page.evaluate(() => actions['open-playlist']());
+    assert.equal(await page.evaluate(() => Sound.getAudioStatus().externalMusicMix), true);
+    console.log('PASS: playlist mixing can be selected, restored, and enabled by the playlist link handler');
+    await page.click('[data-action="title-open-settings"]');
     await page.click('[data-action="test-game-narration"]');
     await page.waitForFunction(() => document.getElementById('game-narration-status')?.textContent.includes('Playback started'), null, {timeout:20000});
     console.log('PASS: new session defaults to Victor and starts his real prerecorded audio');
@@ -70,6 +82,8 @@ async function run() {
     console.log('PASS: narrator selection survives page reload');
     await page.click('.screen.active [data-action="new-game"]');
     const inputs = page.locator('.screen.active .name-input');
+    assert.ok(await page.locator('.setup-row').first().evaluate(el=>getComputedStyle(el,'::before').borderImageSource.includes('spray-frame.png')));
+
     for (let i=0; i<await inputs.count(); i++) await inputs.nth(i).fill('Player' + (i+1));
     await page.evaluate(() => { window.__voiceEvents.length=0; });
     await page.click('.screen.active [data-action="start-game"]');
@@ -82,6 +96,9 @@ async function run() {
       e.type === 'clip-start' && /^host:timothy:anonymous_handoff_/.test(e.detail.key)
     ), null, {timeout:20000});
     console.log('PASS: Timothy started speaking at first pass-the-phone moment');
+    assert.equal(await page.locator('.app-header-wordmark').textContent(),'Player1');
+    assert.equal(await page.locator('.app-header-wordmark').getAttribute('aria-hidden'),'false');
+    console.log('PASS: player name replaces the title, setup fields have paint texture');
     await page.click('#menuBtn');
     await page.click('[data-action="restore-game-audio"]');
     await page.waitForFunction(() =>

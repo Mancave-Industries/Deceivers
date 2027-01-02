@@ -518,7 +518,7 @@ function render() {
   // same "Begin The Night" tap. Shown before any computer turn can run.
   if (state.phase === PHASES.RECRUIT_RESPONSE && uiStage.recruitNight) {
     showScreen(PHASES.NIGHT);
-    UI.updateHeader(state);
+    UI.updateHeader(state, true);
     document.getElementById('phaseLabel').textContent = PHASE_LABELS[PHASES.NIGHT];
     const nightNarration = collectPhaseNarration();
     if (nightNarration.length) Sound.narrate(nightNarration);
@@ -746,6 +746,17 @@ const actions = {
     }
     persist();
     UI.showModal('Settings', UI.settingsContent(state));
+  },
+  'open-playlist': () => {
+    // Let the real Spotify link open normally. Configure the OS audio
+    // session before leaving Safari; no Spotify API or media downloads.
+    Sound.setExternalMusicMix(true);
+    Sound.stopNarration();
+  },
+  'toggle-playlist-mix': () => {
+    Sound.setExternalMusicMix(!Sound.getAudioStatus().externalMusicMix);
+    if (state.settings.audio !== 'off') Sound.recoverAudio();
+    UI.showModal('Narrator & Sound', UI.settingsContent(state));
   },
   'open-narrator-settings': () => {
     Sound.play('modalOpen');
@@ -1360,7 +1371,7 @@ document.addEventListener('click', (e) => {
     // Muting must not start an audio context or an unlock buffer.
     const muting = (btn.dataset.action === 'title-toggle-sound' && state.settings.audio !== 'off') ||
       (btn.dataset.action === 'set-audio-level' && btn.dataset.mode === 'off');
-    if (!muting) Sound.unlockAudio();
+    if (!muting && btn.dataset.action !== 'open-playlist' && btn.dataset.action !== 'toggle-playlist-mix') Sound.unlockAudio();
     if (btn.dataset.action.startsWith('tap-')) Sound.dismissHandoff();
     action(btn);
   }

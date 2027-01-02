@@ -44,18 +44,49 @@ const Sound = (() => {
   let effectsEpoch = 0;
   let ctx = null;
   let lastContextInterrupted = false;
+  // Device audio preference, independent of the current/saved game.
+  // Normal playback still bypasses iPhone's silent switch. When the host
+  // chooses music on this device, request a mixable/transient session.
+  const MIX_KEY = 'deceivers_playlist_mix_v1';
+  let externalMusicMix = false;
+  try { externalMusicMix = localStorage.getItem(MIX_KEY) === 'on'; } catch (e) { /* unavailable */ }
+  let foregroundRecoveryPending = false;
+  function configureAudioSession() {
+    if (typeof navigator === 'undefined' || !navigator.audioSession) return;
+    const session = navigator.audioSession;
+    if (!externalMusicMix) {
+      try { session.type = 'playback'; } catch (e) { /* unsupported */ }
+      return;
+    }
+    // Transient is designed to mix/duck media already playing. Ambient
+    // is a mixable fallback on implementations rejecting transient.
+    try {
+      session.type = 'transient';
+      if (session.type === 'transient') return;
+    } catch (e) { /* try ambient */ }
+    try { session.type = 'ambient'; } catch (e) { /* unsupported */ }
+  }
+  function setExternalMusicMix(value) {
+    const next = !!value;
+    if (next !== externalMusicMix && ctx) foregroundRecoveryPending = true;
+    externalMusicMix = next;
+    try { localStorage.setItem(MIX_KEY, next ? 'on' : 'off'); } catch (e) { /* session only */ }
+    configureAudioSession();
+  }
   // 'full' or 'partial' -- which narration pools narrate() will actually
   // speak when enabled. Irrelevant when sound is off entirely.
   let narrationLevel = 'partial';
 
   function getCtx(resume = true) {
     if (!ctx) {
+      configureAudioSession();
       ctx = new (window.AudioContext || window.webkitAudioContext)();
       if (typeof ctx.addEventListener === 'function') {
         const current = ctx;
         current.addEventListener('statechange', () => {
           if (ctx !== current) return;
           if (current.state === 'interrupted' || current.state === 'suspended') lastContextInterrupted = true;
+          if (externalMusicMix && current.state === 'interrupted') foregroundRecoveryPending = true;
           emit('audio-context-state', { state: current.state });
         });
       }
@@ -281,13 +312,9 @@ const Sound = (() => {
   }
   function unlockAudio() {
     if (!enabled) return Promise.resolve(false);
+    if (foregroundRecoveryPending && !document.hidden) return recoverAudio();
     try {
-      // Safari can mute Web Audio when the phone's Ring/Silent switch is
-      // silent, even though HTML <audio> previews still work. This is a
-      // playback-first app: request the Playback session where supported.
-      if (typeof navigator !== 'undefined' && navigator.audioSession) {
-        try { navigator.audioSession.type = 'playback'; } catch (e) { /* unsupported mode */ }
-      }
+      configureAudioSession();
       // iOS requires a real source to start inside a user gesture. An
       // inaudible one-frame buffer unlocks the SAME context used by game
       // narration later (including time-delayed public announcements).
@@ -313,13 +340,14 @@ const Sound = (() => {
   }
   function getAudioStatus() {
     return { enabled, host: narratorHost, contextState: ctx ? ctx.state : 'not-created',
-      interrupted: lastContextInterrupted };
+      interrupted: lastContextInterrupted, externalMusicMix };
   }
   // Explicit recovery is always initiated by a user tap. Re-create the Web
   // Audio context because iOS can leave an apparently "running" context mute
   // after a phone/route/volume interruption. Do not change the game or voice.
   function recoverAudio() {
     if (!enabled) return Promise.resolve(false);
+    foregroundRecoveryPending = false;
     stopNarration();
     stopMusic(true);
     effectsEpoch++;
@@ -341,7 +369,13 @@ const Sound = (() => {
   function resumeOnForeground() {
     // Do not create audio on boot or restart music; only recover an existing
     // suspended context. The next *public* game trigger chooses narration.
-    if (enabled && ctx && (ctx.state === 'suspended' || ctx.state === 'interrupted')) {
+    if (!enabled || document.hidden || !ctx) return;
+    if (foregroundRecoveryPending) {
+      // Spotify/app switching can leave Web Audio reporting 'running' while
+      // its actual route is dead. Rebuild once on returning; if activation
+      // is blocked, the next gameplay tap retries unlocking the new context.
+      recoverAudio().catch(() => {});
+    } else if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
       unlockAudio().catch(() => {});
     }
   }
@@ -485,6 +519,7 @@ const Sound = (() => {
   function decodePersonal(bytes) { return decodeBytes(getCtx(false), bytes); }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
+      if (externalMusicMix && ctx) foregroundRecoveryPending = true;
       stopNarration();
       stopMusic(true);
       effectsEpoch++;
@@ -494,7 +529,10 @@ const Sound = (() => {
       }
     }
   });
-  window.addEventListener('pagehide', stopNarration);
+  window.addEventListener('pagehide', () => {
+    if (externalMusicMix && ctx) foregroundRecoveryPending = true;
+    stopNarration();
+  });
   function stopVoice() {
     handoffPending = false;
     if (currentVoice) currentVoice.cancel();
@@ -914,7 +952,7 @@ const Sound = (() => {
   }
 
   return {
-    setNarratorHost, setEnabled, setNarrationLevel, unlockAudio, recoverAudio, getAudioStatus, play, setMusicEnabled, startMusic, stopMusic,
+    setNarratorHost, setEnabled, setNarrationLevel, unlockAudio, recoverAudio, getAudioStatus, setExternalMusicMix, play, setMusicEnabled, startMusic, stopMusic,
     decodePersonal, dismissHandoff, narrate, narrateIntro, announceVotingBegins, stopNarration, preloadNarration,
     // Test hooks only (tests/narration): observe audio events, seed picks.
     _onEvent: (fn) => {

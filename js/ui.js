@@ -130,14 +130,26 @@ function passPrompt({ icon, name, instruction, action, btnLabel, btnClass, artwo
 
 /* ---------- Header ---------- */
 
-UI.updateHeader = function updateHeader(state) {
+UI.updateHeader = function updateHeader(state, publicNight = false) {
   const roundLabel = document.getElementById('roundLabel');
   const phaseLabel = document.getElementById('phaseLabel');
   // The Title screen's approved artwork bakes its own menu/sound/help
   // icons into the image (see UI.renderTitle), so the real header is
   // collapsed to just its safe-area reservation there -- same icons,
   // same taps, just the printed ones instead of a second visible row.
-  document.querySelector('.app-header').classList.toggle('app-header--bare', state.phase === PHASES.TITLE);
+  const header = document.querySelector('.app-header');
+  header.classList.toggle('app-header--bare', state.phase === PHASES.TITLE);
+  // All queued seats get identical public header treatment, even in secret
+  // phases. No role, card, task or decision is ever used to choose the name.
+  const privateTurn = !publicNight && [PHASES.REVEAL, PHASES.DRAW, PHASES.HAND,
+    PHASES.MURDER, PHASES.VOTE, PHASES.RECRUIT, PHASES.RECRUIT_RESPONSE,
+    PHASES.FINAL_CIRCLE_DECISION, PHASES.FINAL_BANISHMENT].includes(state.phase);
+  const playerName = privateTurn ? currentQueuePlayer(state)?.name : null;
+  const wordmark = header.querySelector('.app-header-wordmark');
+  wordmark.textContent = playerName || 'The Deceivers';
+  wordmark.classList.toggle('app-header-wordmark--player', !!playerName);
+  wordmark.classList.toggle('app-header-wordmark--long', !!playerName && playerName.length > 12);
+  wordmark.setAttribute('aria-hidden', playerName ? 'false' : 'true');
   if (state.phase === PHASES.TITLE || state.phase === PHASES.SETUP) {
     // The big .app-header-wordmark above already says "The Deceivers" --
     // repeating it here in the small label would just say it twice in
@@ -471,10 +483,10 @@ UI.renderDiscuss = function renderDiscuss(state, announced, secondsLeft) {
       ${livingPlayerList(state)}
       <p class="small-note">Voting begins automatically when the clock runs out.</p>
       <button class="btn btn-ghost btn-sm" data-action="begin-vote-now" style="margin-top:4px;">Everyone's Ready — Skip Ahead</button>
-      <a href="${CONFIG.spotifyPlaylistUrl}" target="_blank" rel="noopener noreferrer" style="display:block; margin-top:10px; border-radius:10px; overflow:hidden; line-height:0;">
+      <a href="${CONFIG.spotifyPlaylistUrl}" data-action="open-playlist" target="_blank" rel="noopener noreferrer" style="display:block; margin-top:10px; border-radius:10px; overflow:hidden; line-height:0;">
         <img src="assets/brand/listen-on-spotify.jpg" alt="Listen to our Deceitful playlist on Spotify" style="width:100%; height:auto; display:block;">
       </a>
-      <p class="small-note" style="margin-top:6px;">Play it through a connected speaker, not the phone, for the full effect.</p>
+      <p class="small-note" style="margin-top:6px;">Playlist mode mixes narration with your music. Keep the music low enough to hear the narrator.</p>
     </div>`;
 };
 
@@ -1244,6 +1256,8 @@ UI.settingsContent = function settingsContent(state) {
       <p class="small-note" style="text-align:left; margin-top:8px;">${audio === 'off'
         ? 'Audio is muted. Narrators and sound effects will not play.'
         : 'Narration is on, including public game instructions and every pass-the-phone prompt.'}</p>
+      <button type="button" class="btn btn-ghost btn-block" data-action="toggle-playlist-mix" aria-pressed="${Sound.getAudioStatus().externalMusicMix}">Playlist mixing: ${Sound.getAudioStatus().externalMusicMix ? 'On' : 'Off'}</button>
+      <p class="small-note" style="text-align:left; margin-top:6px;">Switch on when playing music on this phone. Opening our Spotify playlist turns it on automatically.</p>
     </div>
     <section class="panel narrator-panel"  aria-labelledby="narrator-heading">
       <h2 class="panel-title" id="narrator-heading">Choose Your Narrator</h2>

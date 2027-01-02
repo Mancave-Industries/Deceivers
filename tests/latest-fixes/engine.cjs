@@ -143,3 +143,50 @@ test('new games and legacy saves default to Victor, explicit narrator choices pe
   run("rememberNarratorChoice(saved, 'unknown'); saveState(saved);");
   assert.equal(run('createInitialState().settings.narratorHost'), 'victor');
 });
+
+test('seven-plus Fate opening allows at least two Murder opportunities and preserves four Banishments', () => {
+  const {run} = loadEngine(20270102);
+  assert.equal(run(`(() => {
+    const seen=new Set();
+    for(let count=3;count<=16;count++)for(let i=0;i<200;i++){
+      const s=createInitialState();
+      startNewSeries(s,Array.from({length:count},(_,j)=>'P'+j),1);
+      const deck=s.fateDeck;
+      const murders=deck.filter(id=>id==='murder').length;
+      const quiet=deck.filter(id=>id==='quiet-night').length;
+      if(deck.length!==12 || deck.filter(id=>id==='banishment').length!==4 ||
+          murders!==(count>=7?6:5) || quiet!==(count>=7?2:3)) return false;
+      if(count>=7){
+        const opening=deck.slice().reverse().filter(id=>id!=='quiet-night').slice(0,3);
+        if(opening[0]!=='murder'||opening.filter(id=>id==='murder').length<2) return false;
+        seen.add(opening.join(','));
+      } else if(deck.at(-1)==='banishment')return false;
+    }
+    return seen.size>=2;
+  })()`),true);
+});
+
+test('active-player wordmark uses only the public queue seat, including private decoy turns', () => {
+  const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+  const {context,run}=loadEngine();
+  const element=()=>({textContent:'',attrs:{},classList:{toggle(){}},setAttribute(key,value){this.attrs[key]=value}});
+  const wordmark=element(),header=element(),round=element(),phase=element();
+  header.querySelector=selector=>selector==='.app-header-wordmark'?wordmark:null;
+  context.document={getElementById:id=>id==='roundLabel'?round:phase,querySelector:()=>header};
+  vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../../js/ui.js'),'utf8'),context);
+  run(`var hstate=createInitialState();startNewSeries(hstate,['Avery','<img src=x>','Casey'],1);
+    hstate.pendingQueue=[hstate.players[1].id];`);
+  for(const name of ['REVEAL','DRAW','HAND','MURDER','VOTE','RECRUIT','RECRUIT_RESPONSE','FINAL_CIRCLE_DECISION','FINAL_BANISHMENT']){
+    run(`hstate.phase=PHASES.${name};hstate.players[1].role='loyal';UI.updateHeader(hstate)`);
+    assert.equal(wordmark.textContent,'<img src=x>');
+    assert.equal(wordmark.attrs['aria-hidden'],'false');
+    run("hstate.players[1].role='deceiver';UI.updateHeader(hstate)");
+    assert.equal(wordmark.textContent,'<img src=x>');
+  }
+  run("hstate.phase=PHASES.RECRUIT_RESPONSE;UI.updateHeader(hstate,true)");
+  assert.equal(wordmark.textContent,'The Deceivers');
+  for(const name of ['TITLE','SETUP','MAIN','NIGHT','DISCUSS','ELIMINATION','RESULTS']){
+    run(`hstate.phase=PHASES.${name};UI.updateHeader(hstate)`);
+    assert.equal(wordmark.textContent,'The Deceivers');
+  }
+});

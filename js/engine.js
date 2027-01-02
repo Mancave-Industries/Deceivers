@@ -59,7 +59,7 @@ function setupNewGame(state, playerNames, isComputerFlags) {
   state.plunderResolved = null;
   state.teamChallenge = null;
   state.fortuneDiscard = [];
-  state.fateDeck = keepBanishmentOffTop(buildDeck(FATE_DECK_DEF));
+  state.fateDeck = paceOpeningFates(buildFateDeck(state.players.length), state.players.length);
   state.fateDiscard = [];
   state.prizePot = 0;
   state.round = 1;
@@ -170,6 +170,42 @@ function keepBanishmentOffTop(deck) {
   return deck;
 }
 
+// For 7+ seats, trade one Quiet Night for a Murder card. Keep all four
+// Banishment cards and the 12-card deck; small tables keep their original mix.
+function buildFateDeck(playerCount) {
+  const defs = playerCount >= 7 ? FATE_DECK_DEF.map(def => ({
+    ...def, count: def.count + (def.id === 'murder' ? 1 : def.id === 'quiet-night' ? -1 : 0)
+  })) : FATE_DECK_DEF;
+  return buildDeck(defs);
+}
+
+/* With four survivors triggering the Final Circle, an unrestricted
+   shuffle could produce just one Murder opportunity in an entire
+   seven-player game. Preserve the selected deck composition; start with Murder
+   and ensure at least two of the opening three decisive cards are
+   Murders. Quiet Nights and naturally occurring Murder streaks remain;
+   Banishments are still in the same deck. Shields, recruitment, hidden-
+   mode misses, and ties remain untouched. Smaller tables and subsequent
+   reshuffles keep their existing rules. */
+function paceOpeningFates(deck, playerCount) {
+  if (playerCount < 7) return keepBanishmentOffTop(deck);
+  const top = deck.length - 1;
+  const swap = (a, b) => { [deck[a], deck[b]] = [deck[b], deck[a]]; };
+  const firstMurder = deck.lastIndexOf('murder');
+  if (firstMurder < 0) return keepBanishmentOffTop(deck);
+  if (deck[top] !== 'murder') swap(top, firstMurder);
+  const decisive = [];
+  for (let i = top; i >= 0 && decisive.length < 3; i--) {
+    if (deck[i] === 'murder' || deck[i] === 'banishment') decisive.push(i);
+  }
+  if (decisive.length === 3 && decisive.filter(i => deck[i] === 'murder').length < 2) {
+    const target = decisive[Math.random() < 0.5 ? 1 : 2];
+    const nextMurder = deck.lastIndexOf('murder', decisive[2] - 1);
+    if (nextMurder >= 0 && nextMurder < decisive[2]) swap(target, nextMurder);
+  }
+  return deck;
+}
+
 function drawFateCard(state) {
   if (!state.fateDeck.length) {
     if (state.fateDiscard.length) {
@@ -177,7 +213,7 @@ function drawFateCard(state) {
       state.fateDiscard = [];
       log(state, 'The deck is spent and reshuffled.');
     } else {
-      state.fateDeck = keepBanishmentOffTop(buildDeck(FATE_DECK_DEF));
+      state.fateDeck = keepBanishmentOffTop(buildFateDeck(state.players.length));
     }
   }
   return state.fateDeck.pop();

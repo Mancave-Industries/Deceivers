@@ -24,15 +24,16 @@ function runtime(failHost = false, options = {}) {
   }
  }
  class Audio { constructor(url){this.url=url;this.paused=false;previews.push(this);} pause(){this.paused=true;} removeAttribute(){} load(){} play(){return Promise.resolve();} }
- const audioSession = {type:'ambient'};
- const sandbox={window:{addEventListener:noop,AudioContext:Context},document:{hidden:false,addEventListener:(type,fn)=>{(handler[type]??=[]).push(fn);}},navigator:{audioSession},Audio,setTimeout:options.timer||setTimeout,clearTimeout,console,
+ const audioSession = options.audioSession || {type:'ambient'};
+ const storage = options.storage || new Map();
+ const sandbox={window:{addEventListener:noop,AudioContext:Context},document:{hidden:false,addEventListener:(type,fn)=>{(handler[type]??=[]).push(fn);}},navigator:{audioSession},localStorage:{getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value)},Audio,setTimeout:options.timer||setTimeout,clearTimeout,console,
   fetch:async url=>{requests.push(url); if((failHost && url.includes('/hosts/')) || options.fail?.(url)) throw Error('missing host'); if(options.fetch) return options.fetch(url);return {ok:true,arrayBuffer:async()=>new ArrayBuffer(8)};}};
  vm.createContext(sandbox);
  for(const f of ['narrator-hosts','narration','sound']) vm.runInContext(fs.readFileSync(`js/${f}.js`,'utf8'),sandbox);
  const api=vm.runInContext('({Sound,NarratorHosts,NARRATION})',sandbox);
  api.Sound._onEvent((type,data)=>events.push({type,...data}));
  api.Sound.setEnabled(true); api.Sound.setNarrationLevel('full');
- return {...api,requests,events,previews,audioSession,contexts,sources,effects,hide:()=>{sandbox.document.hidden=true;handler.visibilitychange?.forEach(fn=>fn());}};
+ return {...api,requests,events,previews,audioSession,contexts,sources,effects,hide:()=>{sandbox.document.hidden=true;handler.visibilitychange?.forEach(fn=>fn());},show:()=>{sandbox.document.hidden=false;handler.visibilitychange?.forEach(fn=>fn());}};
 }
 async function speak(r,pools){await new Promise(resolve=>r.Sound.narrate(pools,resolve,{gapMs:0}));}
 test('six static portraits and six opening MP3s are complete, local and distinct',()=>{
@@ -223,4 +224,39 @@ test('default and unknown hosts play Victor; legacy audio requires explicit sele
  r.Sound.setNarratorHost('original');await speak(r,['intro1']);
  assert.equal(r.Sound.getAudioStatus().host,'original');
  assert.ok(r.requests.some(url=>url.includes('/narration/')));
+});
+
+test('playlist mode requests mixing, persists across reload and recovers after an app switch', async()=>{
+ const storage=new Map(), r=runtime(false,{storage});
+ r.Sound.setNarratorHost('lily'); await speak(r,['intro1']);
+ const previous=r.contexts.at(-1);
+ assert.equal(r.audioSession.type,'playback');
+ r.Sound.setExternalMusicMix(true);
+ assert.equal(r.audioSession.type,'transient');
+ assert.equal(r.Sound.getAudioStatus().externalMusicMix,true);
+ r.hide(); r.show();
+ await until(()=>r.contexts.at(-1)!==previous && r.Sound.getAudioStatus().contextState==='running');
+ assert.equal(previous.state,'closed');
+ await speak(r,['handoff']);
+ assert.ok(r.events.some(e=>e.type==='clip-start' && /host:lily:anonymous_handoff_/.test(e.key)));
+ assert.equal(r.Sound.getAudioStatus().host,'lily');
+ const reloaded=runtime(false,{storage});
+ assert.equal(reloaded.Sound.getAudioStatus().externalMusicMix,true);
+ await reloaded.Sound.unlockAudio();assert.equal(reloaded.audioSession.type,'transient');
+ reloaded.Sound.setExternalMusicMix(false);await reloaded.Sound.unlockAudio();
+ assert.equal(reloaded.audioSession.type,'playback');
+});
+test('mixing falls back to ambient, never exclusive playback, if transient is rejected',async()=>{
+ let type='auto';const session={get type(){return type},set type(value){if(value==='transient')throw Error('unsupported');type=value}};
+ const r=runtime(false,{audioSession:session});r.Sound.setExternalMusicMix(true);
+ await r.Sound.unlockAudio();assert.equal(session.type,'ambient');
+});
+test('interruption while the music app is active rebuilds audio on the next play gesture', async()=>{
+ const r=runtime();r.Sound.setNarratorHost('cate');r.Sound.setExternalMusicMix(true);
+ await speak(r,['intro1']);const before=r.contexts.at(-1);
+ before.state='interrupted';before.onStateChange();
+ assert.equal(await r.Sound.unlockAudio(),true);
+ assert.equal(before.state,'closed');
+ await speak(r,['handoff']);
+ assert.ok(r.events.some(e=>e.type==='clip-start' && /host:cate:anonymous_handoff_/.test(e.key)));
 });

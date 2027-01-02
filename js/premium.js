@@ -198,7 +198,7 @@ const Premium = (() => {
     premium:open,
     'premium-toggle':()=>{enabled=!enabled;try {localStorage.setItem(storage+'-names',enabled?'on':'off');}catch{};UI.hideModal();},
     'premium-close':()=>UI.hideModal(),
-    'premium-recover':()=>!busy && UI.showModal('Restore Premium','<label>Private restore code<input id="pass-code" class="name-input-premium" style="width:100%;padding:12px;font-size:16px" autocomplete="off"></label>'+button('premium-restore','Restore',true)+foot),
+    'premium-recover':()=>!busy && UI.showModal('Restore Premium','<label>Private restore code<span class="spray-input-frame"><input id="pass-code" class="name-input-premium" style="width:100%;padding:12px;font-size:16px" autocomplete="off"></span></label>'+button('premium-restore','Restore',true)+foot),
     'premium-restore':()=>restore(),
     'premium-prepare':prepare,
     'premium-buy':async btn=>{
