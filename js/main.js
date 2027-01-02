@@ -87,9 +87,14 @@ let setupDeceiverKnowledge = 'known';
 let challengeTimer = null;
 let challengeAnnounced = null;
 
-function validSetupNames(names) {
-  const keys=names.map(n=>n.trim().toLocaleLowerCase());
-  return keys.every(Boolean) && new Set(keys).size===keys.length;
+// Read the actual input values before any setup action. iOS autofill,
+// dictation and composition can update a field without a normal input event.
+function syncSetupNamesFromInputs() {
+  if(state.phase !== PHASES.SETUP) return;
+  for(const field of document.querySelectorAll('#screen-setup .name-input')) {
+    const i = Number(field.dataset.index);
+    if(Number.isInteger(i) && i >= 0 && i < setupNames.length) setupNames[i] = field.value;
+  }
 }
 
 function renderTeamChallenge() {
@@ -863,7 +868,15 @@ const actions = {
   'start-game': () => {
     NarratorHosts.stopPreview();
     Sound.unlockAudio();
-    if (!validSetupNames(setupNames)) return;
+    syncSetupNamesFromInputs();
+    const roster = resolveSetupRoster(setupNames, setupIsComputer);
+    if (roster.duplicateIndices.length) {
+      UI.updateSetupValidation(setupNames, setupIsComputer);
+      const field = document.querySelector('#screen-setup .name-input[data-index="' + roster.duplicateIndices[0] + '"]');
+      if(field) { field.scrollIntoView({block:'center',behavior:'smooth'}); field.focus({preventScroll:true}); }
+      return;
+    }
+    setupNames = roster.names;
     Sound.play('gather');
     startNewSeries(state, setupNames, seriesLength, setupIsComputer, setupDeceiverKnowledge,
       {verified:Premium.gameplayVerified(state),challenges:state.settings.teamChallenges===true});
@@ -1358,6 +1371,7 @@ const actions = {
 /* ---------- Global event delegation ---------- */
 
 document.addEventListener('click', (e) => {
+  syncSetupNamesFromInputs();
   const modalClose = e.target.closest('[data-close-modal]');
   if (modalClose) {
     Sound.play('modalClose');
@@ -1377,13 +1391,13 @@ document.addEventListener('click', (e) => {
   }
 });
 
-document.addEventListener('input', (e) => {
-  if (!e.target.classList.contains('name-input')) return;
-  const i = Number(e.target.dataset.index);
-  setupNames[i] = e.target.value;
-  const startBtn = document.querySelector('[data-action="start-game"]');
-  if (startBtn) startBtn.disabled = !validSetupNames(setupNames);
-});
+function onSetupNameChange(e) {
+  if(state.phase !== PHASES.SETUP || !e.target.classList.contains('name-input')) return;
+  syncSetupNamesFromInputs();
+  UI.updateSetupValidation(setupNames, setupIsComputer);
+}
+document.addEventListener('input', onSetupNameChange);
+document.addEventListener('change', onSetupNameChange);
 
 document.getElementById('menuBtn').addEventListener('click', () => {
   Sound.play('modalOpen');

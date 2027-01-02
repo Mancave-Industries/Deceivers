@@ -1306,3 +1306,12 @@ body {
 .challenge-seal span { display: grid; place-items: center; min-width: 32px; min-height: 42px; border: 1px solid rgba(245,190,22,.65); background: var(--field-bg); color: var(--gold-500); font-family: monospace; font-weight: 700; font-size: clamp(17px, 5vw, 23px); padding: 4px; }
 .challenge-note { margin-top: 10px; }
 .challenge-solution { font-size: 15px; color: var(--ink); line-height: 1.45; margin: 6px 0 0; }
+
+
+/* Setup validation remains visible and the primary action is never inert. */
+.setup-start-status { color: var(--ink-dim); text-align: center; font-size: 14px; margin: 0 0 8px; line-height: 1.4; }
+.setup-start-status.has-error, .setup-name-error { color: #ff9282; }
+.setup-name-error { font-size: 13px; margin: 0 0 0 26px; }
+.name-input[aria-invalid="true"] { box-shadow: inset 0 -2px #ff9282; }
+
+.intro-skip { position: absolute; z-index: 1; bottom: max(24px, env(safe-area-inset-bottom, 0px)); left: 50%; transform: translateX(-50%); width: min(86%, 340px); min-height: 48px; box-shadow: 0 3px 20px #000b; }

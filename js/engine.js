@@ -11,6 +11,28 @@ function log(state, text) {
 
 /* ---------- Setup ---------- */
 
+// Resolve blank seats at start without overwriting a supplied name. Reserve
+// explicit names first, so generated names cannot collide with any seat.
+function resolveSetupRoster(names, isComputer = []) {
+  const clean = names.map(name => String(name ?? '').trim());
+  const key = name => name.normalize('NFC').toLocaleLowerCase();
+  const counts = new Map();
+  clean.forEach(name => {
+    if(name) counts.set(key(name), (counts.get(key(name)) || 0) + 1);
+  });
+  const duplicateIndices = clean.flatMap((name, i) => name && counts.get(key(name)) > 1 ? [i] : []);
+  const used = new Set(counts.keys());
+  const result = clean.map((name, i) => {
+    if(name) return name;
+    const base = (isComputer[i] ? 'Computer ' : 'Player ') + (i + 1);
+    let candidate = base, suffix = 2;
+    while(used.has(key(candidate))) candidate = base + ' (' + suffix++ + ')';
+    used.add(key(candidate));
+    return candidate;
+  });
+  return { names:result, duplicateIndices, emptyCount:clean.filter(name => !name).length };
+}
+
 function setupNewGame(state, playerNames, isComputerFlags) {
   const computerFlags = isComputerFlags || playerNames.map(() => false);
   state.players = playerNames.map((name, i) => createPlayer(`p${i + 1}_${Date.now()}_${i}`, name.trim(), computerFlags[i]));

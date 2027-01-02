@@ -198,20 +198,21 @@ UI.renderTitle = function renderTitle(hasSaved) {
 /* ---------- 2. Setup ---------- */
 
 UI.renderSetup = function renderSetup(names, seriesLength, isComputer, deceiverKnowledge, narratorHost = 'victor') {
-  const allValid = validSetupNames(names);
+  const roster = resolveSetupRoster(names, isComputer);
   const deceivers = deceiverCountForPlayers(names.length);
   const computerCount = isComputer.filter(Boolean).length;
   screen('setup').innerHTML = `
     <div class="screen-title-row">Gather the Circle</div>
-    <div class="screen-subtitle">Enter a different name for each player. One shared phone, ${CONFIG.minPlayers}–${CONFIG.maxPlayers} players. Mark a seat Computer to have it play itself with simple random logic.</div>
+    <div class="screen-subtitle">Enter a name for each player, or leave it blank to use the suggested name. One shared phone, ${CONFIG.minPlayers}–${CONFIG.maxPlayers} players. Mark a seat Computer to have it play itself with simple random logic.</div>
     <div class="setup-list">
       ${names.map((n, i) => `
         <div class="setup-player-block">
           <div class="setup-row">
             <span class="seat-index">${String(i + 1).padStart(2, '0')}</span>
-            <input class="name-input" type="text" data-index="${i}" maxlength="18" placeholder="Player ${i + 1} name" value="${escapeHtml(n)}" autocomplete="off">
+            <input class="name-input" type="text" data-index="${i}" maxlength="18" placeholder="${escapeHtml(roster.names[i])}" aria-label="Player ${i + 1} name" value="${escapeHtml(n)}" autocomplete="off">
             ${names.length > CONFIG.minPlayers ? `<button class="remove-player-btn" data-action="remove-player" data-index="${i}" aria-label="Remove player">&times;</button>` : ''}
           </div>
+          <p class="setup-name-error" id="setup-name-error-${i}" hidden>Use a different name for this player.</p>
           <div class="seat-mode-row">
             <button type="button" class="seat-mode-btn ${!isComputer[i] ? 'active' : ''}" data-action="set-seat-mode" data-index="${i}" data-mode="human">${iconUse(ICONS.person, 'icon-sm')} Human</button>
             <button type="button" class="seat-mode-btn ${isComputer[i] ? 'active' : ''}" data-action="set-seat-mode" data-index="${i}" data-mode="computer">${iconUse(ICONS.settings, 'icon-sm')} Computer</button>
@@ -256,7 +257,34 @@ UI.renderSetup = function renderSetup(names, seriesLength, isComputer, deceiverK
       <p class="small-note">Optional 45–60-second case files: crack codes, solve mysteries and test your memory together. Premium adds harder puzzles and Double or Nothing.</p>
     </div>
     <div class="spacer"></div>
-    <button class="btn btn-primary btn-block" data-action="start-game" ${allValid ? '' : 'disabled'}>Seal The Roles &amp; Begin</button>`;
+    <p id="setup-start-status" class="setup-start-status" role="status" aria-live="polite"></p>
+    <button class="btn btn-primary btn-block" data-action="start-game" aria-describedby="setup-start-status">Seal The Roles &amp; Begin</button>`;
+  UI.updateSetupValidation(names, isComputer);
+};
+
+UI.updateSetupValidation = function updateSetupValidation(names, isComputer) {
+  const roster = resolveSetupRoster(names, isComputer);
+  const duplicates = new Set(roster.duplicateIndices);
+  const status = document.getElementById('setup-start-status');
+  if(status) {
+    status.classList.toggle('has-error', duplicates.size > 0);
+    status.textContent = duplicates.size
+      ? 'Players ' + roster.duplicateIndices.map(i => i + 1).join(', ') + ' have duplicate names. Tap Begin to edit them.'
+      : roster.emptyCount
+        ? 'Blank names use the suggested Player or Computer names when you begin.'
+        : 'All players ready. Seal the roles to start.';
+  }
+  for(const field of document.querySelectorAll('#screen-setup .name-input')) {
+    const i = Number(field.dataset.index);
+    if(i < 0 || i >= names.length) continue;
+    const invalid = duplicates.has(i);
+    field.setAttribute('aria-invalid', String(invalid));
+    if(invalid) field.setAttribute('aria-describedby', 'setup-name-error-' + i);
+    else field.removeAttribute('aria-describedby');
+    if(!names[i].trim()) field.placeholder = roster.names[i];
+    const hint = document.getElementById('setup-name-error-' + i);
+    if(hint) hint.hidden = !invalid;
+  }
 };
 
 /* ---------- Computer seat auto-turn ----------
@@ -1167,6 +1195,8 @@ UI.showInterstitial = function showInterstitial(key, onComplete, hold) {
     return;
   }
   const isVideo = /\.mp4(\?|$)/.test(src);
+  const skipIntro = document.getElementById('skipIntro');
+  if(skipIntro) skipIntro.classList.toggle('hidden', typeof hold !== 'function');
 
   let done = false;
   const finish = () => {
@@ -1184,6 +1214,7 @@ UI.showInterstitial = function showInterstitial(key, onComplete, hold) {
     // is actually still speaking.
     Sound.stopNarration();
     overlay.classList.add('hidden');
+    if(skipIntro) skipIntro.classList.add('hidden');
     if (onComplete) onComplete();
   };
   overlay.addEventListener('click', finish, { once: true });
@@ -1209,7 +1240,8 @@ UI.showInterstitial = function showInterstitial(key, onComplete, hold) {
       const tryFinish = () => { if (minElapsed && released) finish(); };
       interstitialDismissTimer = setTimeout(() => { minElapsed = true; tryFinish(); }, INTERSTITIAL_DURATION_MS);
       setTimeout(finish, INTERSTITIAL_HOLD_MAX_MS);
-      hold(() => { released = true; tryFinish(); });
+      try { hold(() => { released = true; tryFinish(); }); }
+      catch { released = true; tryFinish(); }
     } else {
       interstitialDismissTimer = setTimeout(finish, INTERSTITIAL_DURATION_MS);
     }

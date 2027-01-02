@@ -190,3 +190,31 @@ test('active-player wordmark uses only the public queue seat, including private 
     assert.equal(wordmark.textContent,'The Deceivers');
   }
 });
+
+test('setup resolves unnamed human and computer seats while preserving entered names',()=>{
+  const {run}=loadEngine();
+  const actual=JSON.parse(run("JSON.stringify(resolveSetupRoster(['Mark','','   ',' Ada '],[false,true,false,false]))"));
+  assert.deepEqual(actual,{names:['Mark','Computer 2','Player 3','Ada'],duplicateIndices:[],emptyCount:2});
+});
+test('setup skips generated-name collisions with all explicitly named seats',()=>{
+  const {run}=loadEngine();
+  const actual=JSON.parse(run("JSON.stringify(resolveSetupRoster(['','Player 1','Computer 3',''],[false,false,true,true]))"));
+  assert.deepEqual(actual.names,['Player 1 (2)','Player 1','Computer 3','Computer 4']);
+  assert.deepEqual(actual.duplicateIndices,[]);
+});
+test('setup flags case, whitespace and Unicode-equivalent duplicate names without overwriting them',()=>{
+  const {run}=loadEngine();
+  const actual=JSON.parse(run("JSON.stringify(resolveSetupRoster([' Mark ','MARK','Éva','E\\u0301va',''],[]))"));
+  assert.deepEqual(actual.duplicateIndices,[0,1,2,3]);
+  assert.deepEqual(actual.names,['Mark','MARK','Éva','E\u0301va','Player 5']);
+});
+test('unnamed seven-player Premium roster reaches role reveal with unique scores and Plunder',()=>{
+  const {run}=loadEngine();
+  const actual=JSON.parse(run(`JSON.stringify((()=>{
+    const s=createInitialState(), flags=[false,true,true,true,true,true,true];
+    const roster=resolveSetupRoster(['Mark','','','','','',''],flags);
+    startNewSeries(s,roster.names,1,flags,'known',{verified:true,challenges:true});
+    return {phase:s.phase,names:s.players.map(p=>p.name),bots:s.players.filter(p=>p.isComputer).length,scoreCount:Object.keys(s.seriesScores).length,premium:s.premiumGameplay,plunder:s.fortuneDeck.includes(PLUNDER_DEF.id),challenges:s.teamChallenges};
+  })())`));
+  assert.deepEqual(actual,{phase:'reveal',names:['Mark','Computer 2','Computer 3','Computer 4','Computer 5','Computer 6','Computer 7'],bots:6,scoreCount:7,premium:true,plunder:true,challenges:true});
+});

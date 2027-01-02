@@ -35,6 +35,17 @@ const pass='c0be83d0-13c4-48b3-a0db-585372672046';
     await page.evaluate(code=>{localStorage.setItem('deceivers-pass-v1',code)},pass);
     await page.reload();
     await click('new-game');
+    await check('blank names can start and duplicate names give actionable feedback',async()=>{
+      assert.equal(await page.locator('[data-action="start-game"]').isEnabled(),true);
+      await page.locator('.screen.active .name-input').nth(0).fill('Ada');
+      await page.locator('.screen.active .name-input').nth(1).fill(' ada ');
+      assert.equal(await page.locator('.name-input[aria-invalid="true"]').count(),2);
+      await click('start-game');
+      assert.equal(await page.evaluate(()=>state.phase),'setup');
+      assert.equal(await page.locator('.name-input').nth(0).evaluate(el=>document.activeElement===el),true);
+      await page.locator('.screen.active .name-input').nth(1).fill('');
+      assert.equal(await page.locator('.name-input[aria-invalid="true"]').count(),0);
+    });
     for(let i=0;i<3;i++)await page.locator('.screen.active .name-input').nth(i).fill(['Ada','Ben','Cal'][i]);
     await check('failed verification remains Free; later verified pass with zero voice lines enables Premium',async()=>{
       await click('premium-enable-gameplay');
@@ -51,7 +62,9 @@ const pass='c0be83d0-13c4-48b3-a0db-585372672046';
       assert.equal(await page.locator('[data-action="toggle-team-challenges"]').getAttribute('aria-pressed'),'true');
       await click('start-game');
       assert.deepEqual(await page.evaluate(()=>[state.premiumGameplay,state.teamChallenges,state.fortuneDeck.filter(x=>x===PLUNDER_DEF.id).length]),[true,true,1]);
-      await page.evaluate(()=>{UI.hideModal();document.getElementById('interstitialOverlay').classList.add('hidden');Sound.stopNarration();});
+      await page.locator('#skipIntro').click();
+      await page.locator('#screen-reveal.active').waitFor();
+      assert.equal(await page.locator('#skipIntro').isVisible(),false);
     });
     await check('private hand offers Plunder only to its holder; action remains in existing turn',async()=>{
       await page.evaluate(()=>{
