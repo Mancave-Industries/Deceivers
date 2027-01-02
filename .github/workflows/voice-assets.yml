@@ -27,15 +27,22 @@ permissions:
 
 jobs:
   verify-existing-audio:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: FedericoCarboni/setup-ffmpeg@v3
-        timeout-minutes: 3
+      - name: Verify or install FFmpeg and ffprobe
+        timeout-minutes: 5
+        run: |
+          if ! (ffmpeg -version && ffprobe -version); then
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=20 -o Acquire::http::Timeout=20 update
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=20 -o Acquire::http::Timeout=20 install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version
+          ffprobe -version
       - name: Verify catalogue, MP3 decoding and checksums
         run: python voice-production/asset_checks.py
       - name: Check import, corruption and duplicate-generation guards
